@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phòng Live — Cổng khách (thử nghiệm)</title>
+<!--
+  guest.html — v0.1.38 (Anita, ticket #65, amendments 7 + 10, 2026-11-21).
+
+  TEST-ONLY guest entry. Anita opens this page on a phone, enters a name
+  and joins the room EXACTLY as a regular guest, then types the same
+  keywords a TikTok guest uses ("adidaphat" = join + đốt nhang, "lay" =
+  raLay, "xin xam" / "xin que" = xinXam) with the standing keyword
+  normalization (lowercase, strip spaces, strip diacritics). The page
+  sends the SAME Supabase 'cmd' commands the TikTok listener sends, on
+  the SAME channel ('phong-live:room'); the room must not treat this
+  guest any differently from a listener-admitted guest.
+
+  AMENDMENT 7 — PRIVATE FORTUNE CONTENT: when this guest draws a
+  fortune, the full content (the 4-line poem + the interpretation from
+  xam-data.js) is shown in a private panel ONLY on this client. The
+  panel NEVER renders on any other client — in particular not on the
+  host/broadcast client, so the content never appears on the live
+  stream. The public board (index.html) shows only number + name +
+  rank. Panel lifetime: while the board holds the draw (up to 2 min),
+  or until the drawer closes it; a newer draw by the same guest
+  replaces it. Demo draws have no real viewer, so no panel is expected
+  for them.
+
+  LIVE GATE UNCHANGED: during a real live, guests enter only via the
+  TikTok listener (automatic) or the host admitting them manually.
+  This page is Anita's testing tool, not a public door — it is NOT
+  linked from the broadcast view (index.html) and must not be
+  advertised on the broadcast screen.
+
+  No 3D scene here — this is NOT a second room instance (two rooms
+  would draw different random fortunes). The broadcast room
+  (index.html) is the only room; this page is a thin client.
+-->
+<script src="vendor/supabase.min.js"></script>
+<script src="xam-data.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; padding: 16px; background: #1a120b; color: #f0d9a0; }
+  h1 { font-size: 20px; margin: 0 0 4px; color: #f5c95e; }
+  .sub { color: #c9a86a; font-size: 13px; margin-bottom: 16px; }
+  .card { background: #241407; border: 1px solid #e8b64c; border-radius: 10px; padding: 14px; margin-bottom: 12px; }
+  label { display: block; font-size: 13px; color: #d9b45c; margin-bottom: 6px; }
+  input[type=text] { width: 100%; box-sizing: border-box; padding: 10px; font-size: 16px; border-radius: 8px; border: 1px solid #8a6a2a; background: #1a120b; color: #f0d9a0; }
+  button { padding: 10px 16px; font-size: 15px; border-radius: 8px; border: none; background: #e8b64c; color: #241407; font-weight: bold; margin-top: 10px; }
+  button:disabled { opacity: 0.5; }
+  #status { font-size: 14px; line-height: 1.5; }
+  #log { font-size: 13px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow-y: auto; background: #1a120b; border-radius: 8px; padding: 10px; }
+  #panel { display: none; }
+  #panel h2 { font-size: 18px; margin: 0 0 4px; color: #f5c95e; }
+  #panel .que-no { font-size: 15px; color: #f0d9a0; }
+  #panel .poem { font-size: 16px; line-height: 1.7; white-space: pre-line; margin: 12px 0; }
+  #panel .interp { font-size: 14px; line-height: 1.6; color: #e8d9b0; }
+  #panel .close { background: transparent; border: 1px solid #e8b64c; color: #e8b64c; margin-top: 12px; }
+  .hint { font-size: 12px; color: #c9a86a; margin-top: 8px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<h1>🪷 Phòng Live — Cổng khách</h1>
+<div class="sub">Trang thử nghiệm (không phải cửa công khai). Gõ đúng từ khóa như khách TikTok: <b>adidaphat</b> → vào phòng, <b>lay</b> → lạy, <b>xin xam</b> / <b>xin que</b> → xin xăm.</div>
+
+<div class="card">
+  <label for="nameInput">Tên của bạn (tên hiển thị trong phòng)</label>
+  <input type="text" id="nameInput" placeholder="Ví dụ: Lan Anh" autocomplete="off">
+  <button id="joinBtn">Vào phòng</button>
+  <div class="hint">Vào phòng = lệnh addPhatTu, giống hệt khách TikTok vào qua listener. Bạn sẽ ngồi ở cuối hàng đợi, rồi tiến dần lên ghế đầu.</div>
+</div>
+
+<div class="card">
+  <label for="chatInput">Gõ từ khóa (giống chat TikTok)</label>
+  <input type="text" id="chatInput" placeholder="adidaphat / lay / xin xam" autocomplete="off">
+  <button id="sendBtn">Gửi</button>
+  <div class="hint">Chuẩn hóa như listener: viết thường, bỏ khoảng trắng, bỏ dấu — "Lạy", "l ay", "lạy" đều thành "lay"; "a di da phat" thành "adidaphat".</div>
+</div>
+
+<div class="card" id="statusCard">
+  <div id="status">📡 Đang kết nối Supabase…</div>
+  <div id="log"></div>
+</div>
+
+<div class="card" id="panel">
+  <h2 id="panelTitle">Quẻ của bạn</h2>
+  <div class="que-no" id="panelNo"></div>
+  <div class="poem" id="panelPoem"></div>
+  <div class="interp" id="panelInterp"></div>
+  <button class="close" id="panelClose">Đóng</button>
+</div>
+
+<script>
+/* Same Supabase project + channel as index.html / control.html (public
+   anon key, already in the temple's client-side code in plain text). */
+const PL_SB_URL = 'https://natylisofhdxklyjvbbb.supabase.co';
+const PL_SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5hdHlsaXNvZmhkeGtseWp2YmJiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzkwMDA2NjksImV4cCI6MjA5NDU3NjY2OX0.U0bXBPNvRy3owXYHdbVnwoKl6Tp05WU87NAoUU-UFis';
+const PL_CLIENT_ID = 'guest-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+let plSb = null, plSbChannel = null, plSbStatus = 'off';
+let seq = 0;
+const pending = new Map();
+let myName = null;
+let mySeat = null;
+let panelTimer = null;
+
+const statusEl = document.getElementById('status');
+const logEl = document.getElementById('log');
+const panelEl = document.getElementById('panel');
+function log(msg) {
+  const t = new Date().toLocaleTimeString();
+  logEl.textContent = '[' + t + '] ' + msg + '\n' + logEl.textContent;
+}
+function setStatus(s) { statusEl.textContent = s; }
+
+/* Standing keyword normalization (Anita's rule, 2026-11-15 — the same
+   one the #61 TikTok listener uses): lowercase, strip all spaces,
+   strip Vietnamese diacritics. */
+function normalizeKw(s) {
+  return String(s || '').toLowerCase().replace(/\s+/g, '')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
+}
+
+/* Send a room command over Supabase (same wire format as control.html
+   and the #61 listener) and wait for the addressed 'cmd-result'. */
+function sbCall(cmd, args) {
+  if (!plSbChannel || plSbStatus !== 'connected') {
+    log(cmd + ': Supabase chưa kết nối — kiểm tra mạng rồi thử lại');
+    return Promise.resolve({ ok: false, loi: 'chua ket noi' });
+  }
+  const id = 'g' + (++seq);
+  return new Promise((resolve) => {
+    pending.set(id, resolve);
+    try {
+      plSbChannel.send({ type: 'broadcast', event: 'cmd', payload: { from: PL_CLIENT_ID, cmd, args, id } });
+    } catch (e) { pending.delete(id); resolve({ ok: false, loi: 'khong gui duoc' }); return; }
+    /* v0.1.38: addPhatTu 90 s, not 60 s — the join walks ~56 m at
+       1 m/s (yielded fake out to the door + new guest in to G22),
+       so it takes ~60 s BY DESIGN and a 60 s timeout leaves zero
+       margin (measured 62.4 s on the slow headless VM; on a real
+       device it is ~59-60 s). The #61 listener still uses 60 s —
+       flag for Anita: raise it to ~90 s too, needs her approval.
+       v0.1.39: xinXam 120 s, not 65 s — the draw walks to the
+       fortune anchor AND then the ~19 m walk to the reading row
+       (row 7) before the room answers, so on a slow device it
+       routinely passes 65 s and the guest never sees their poem
+       (the room still draws — the board shows the number — but the
+       timed-out sbCall drops the result). 120 s matches the room's
+       own DEMO_QUEUE_WAIT_MS bound. raLay stays 65 s (a single
+       guest bows in ~20-40 s). */
+    const timeoutMs = (cmd === 'raLay') ? 65000 : (cmd === 'xinXam') ? 120000 : (cmd === 'veCho' ? 50000 : (cmd === 'addPhatTu' ? 90000 : 8000));
+    setTimeout(() => { if (pending.has(id)) { pending.delete(id); resolve({ ok: false, loi: 'khong co trang phat nao tra loi' }); } }, timeoutMs);
+  });
+}
+
+/* Amendment 7 — PRIVATE fortune panel. Shown ONLY on this client, for
+   THIS guest's own draw. The content comes from xam-data.js by the
+   drawn number (soQue); the room never sends the poem/interpretation
+   anywhere. Lifetime: up to 2 min (the board hold), or until closed;
+   a newer draw by the same guest replaces it. */
+function showPanel(soQue, tenQue) {
+  const que = (window.XAM_DATA || []).find((q) => q[0] === soQue);
+  if (!que) { log('xinXam: không tìm thấy nội dung quẻ ' + soQue + ' trong xam-data.js'); return; }
+  document.getElementById('panelTitle').textContent = tenQue || que[1];
+  document.getElementById('panelNo').textContent = 'Số xăm: ' + que[0] + ' — ' + que[2];
+  document.getElementById('panelPoem').textContent = que[3] || '';
+  document.getElementById('panelInterp').textContent = que[4] || '';
+  panelEl.style.display = 'block';
+  if (panelTimer) clearTimeout(panelTimer);
+  panelTimer = setTimeout(hidePanel, 120000);
+  log('Quẻ ' + que[0] + ' "' + que[1] + '" — nội dung chỉ hiện trên màn hình của bạn (riêng tư).');
+}
+function hidePanel() {
+  panelEl.style.display = 'none';
+  if (panelTimer) { clearTimeout(panelTimer); panelTimer = null; }
+}
+document.getElementById('panelClose').addEventListener('click', hidePanel);
+
+async function doJoin(name) {
+  name = String(name || '').trim();
+  if (!name) { log('Nhập tên trước đã.'); return; }
+  const res = await sbCall('addPhatTu', [name]);
+  log('addPhatTu(' + name + ') → ' + JSON.stringify(res));
+  if (res && res.ok) {
+    myName = name; mySeat = res.ghe || null;
+    setStatus('✅ Bạn đã vào phòng' + (mySeat ? ' — ghế ' + mySeat : '') + '. Gõ "lay" để lạy, "xin xam" để xin xăm.');
+  } else {
+    setStatus('⚠️ Vào phòng chưa được: ' + (res && res.loi ? res.loi : 'không rõ lý do') + ' — thử lại.');
+  }
+}
+async function doKeyword(raw) {
+  const kw = normalizeKw(raw);
+  if (!kw) return;
+  if (kw === 'adidaphat') {
+    if (!myName) {
+      const name = document.getElementById('nameInput').value.trim();
+      if (!name) { log('Gõ "adidaphat" để vào phòng — nhưng nhập tên ở ô trên trước đã.'); return; }
+      await doJoin(name);
+    } else {
+      log('adidaphat: bạn đã ở trong phòng rồi (' + myName + ').');
+    }
+    return;
+  }
+  if (!myName) { log('Vào phòng trước đã (nhập tên + bấm "Vào phòng", hoặc gõ "adidaphat").'); return; }
+  if (kw === 'lay') {
+    const res = await sbCall('raLay', [myName]);
+    log('raLay(' + myName + ') → ' + JSON.stringify(res));
+    if (res && res.ok) setStatus('🙏 Bạn đang lạy… Gõ "xin xam" để xin xăm, hoặc chờ rồi gõ "lay" lần nữa sau khi xong.');
+    else setStatus('⚠️ Lạy chưa được: ' + (res && res.loi ? res.loi : 'không rõ lý do'));
+    return;
+  }
+  if (kw === 'xinxam' || kw === 'xinque') {
+    const res = await sbCall('xinXam', [myName]);
+    log('xinXam(' + myName + ') → ' + JSON.stringify(res));
+    if (res && res.soQue) {
+      showPanel(res.soQue, res.tenQue);
+      setStatus('🎋 Bạn đã rút quẻ ' + res.soQue + ' "' + (res.tenQue || '') + '" — nội dung ở khung riêng tư bên dưới. Avatar của bạn đang ngồi đọc ở hàng cuối.');
+    } else {
+      setStatus('⚠️ Xin xăm chưa được: ' + (res && res.loi ? res.loi : 'không rõ lý do') + ' — phải lạy trước đã.');
+    }
+    return;
+  }
+  log('Từ khóa "' + raw + '" chưa khớp (chỉ nhận: adidaphat / lay / xin xam / xin que).');
+}
+
+document.getElementById('joinBtn').addEventListener('click', () => doJoin(document.getElementById('nameInput').value));
+document.getElementById('sendBtn').addEventListener('click', () => {
+  const v = document.getElementById('chatInput').value;
+  document.getElementById('chatInput').value = '';
+  doKeyword(v);
+});
+document.getElementById('chatInput').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    const v = e.target.value; e.target.value = '';
+    doKeyword(v);
+  }
+});
+
+/* Supabase channel — same pattern as control.html. Presence role 'guest'
+   so the room / control can see a guest client is online. */
+function plSbConnect() {
+  if (!plSb) return;
+  try { if (plSbChannel) plSbChannel.unsubscribe(); } catch (e) {}
+  plSbStatus = 'connecting'; setStatus('📡 Đang kết nối Supabase…');
+  plSbChannel = plSb.channel('phong-live:room', { config: { presence: { key: PL_CLIENT_ID }, broadcast: { self: true } } });
+  plSbChannel.on('broadcast', { event: 'cmd-result' }, ({ payload }) => {
+    if (!payload || payload.to !== PL_CLIENT_ID || !payload.id) return;
+    if (pending.has(payload.id)) { pending.get(payload.id)(payload.result); pending.delete(payload.id); }
+  });
+  plSbChannel.on('broadcast', { event: 'state' }, ({ payload }) => {
+    if (!payload || payload.from === PL_CLIENT_ID || !payload.state) return;
+    const st = payload.state;
+    if (st && st.queGanNhat && st.queGanNhat.nguoi && st.queGanNhat.nguoi !== myName) {
+      /* someone else drew — the board shows their number/name/rank only;
+         this client shows NO content for their draw (amendment 7). */
+      log('Bảng xăm: quẻ ' + st.queGanNhat.soQue + ' của ' + st.queGanNhat.nguoi + ' (chỉ số + tên, không nội dung).');
+    }
+  });
+  plSbChannel.subscribe((status) => {
+    if (status === 'SUBSCRIBED') {
+      plSbStatus = 'connected';
+      setStatus('📡 Đã kết nối — nhập tên rồi bấm "Vào phòng".');
+      try { plSbChannel.track({ role: 'guest', id: PL_CLIENT_ID }); } catch (e) {}
+    } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+      plSbStatus = 'error'; setStatus('⚠️ Lỗi kết nối Supabase — đang thử lại…');
+      setTimeout(plSbConnect, 8000);
+    }
+  });
+}
+try {
+  if (window.supabase) {
+    plSb = window.supabase.createClient(PL_SB_URL, PL_SB_KEY);
+    plSbConnect();
+  } else {
+    setStatus('⚠️ Không tải được thư viện Supabase.');
+  }
+} catch (e) { plSbStatus = 'off'; setStatus('⚠️ Lỗi khởi tạo Supabase.'); }
+
+/* Test hook (headless verification only — no UI). */
+window.__guest = {
+  clientId: PL_CLIENT_ID,
+  status: () => plSbStatus,
+  join: (name) => doJoin(name),
+  keyword: (kw) => doKeyword(kw),
+  myName: () => myName,
+  mySeat: () => mySeat,
+  panelVisible: () => window.getComputedStyle(panelEl).display !== 'none', /* v0.1.39: computed style, not the inline style — the panel is display:none by CSS until showPanel sets it, so the old inline-style check read true even when nothing was ever shown. */
+  panelText: () => panelEl.innerText || '',
+  sbCall: (cmd, args) => sbCall(cmd, args),
+};
+</script>
+</body>
+</html>

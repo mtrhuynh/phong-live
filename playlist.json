@@ -1,107 +1,23 @@
 [
-  {
-    "file": "audio/00.mp3",
-    "kind": "welcome",
-    "title": "loi-chao-mo-dau"
-  },
-  {
-    "file": "audio/01.mp3",
-    "kind": "life",
-    "title": "met-moi"
-  },
-  {
-    "file": "audio/02.mp3",
-    "kind": "life",
-    "title": "dung-so-sanh"
-  },
-  {
-    "file": "audio/03.mp3",
-    "kind": "life",
-    "title": "lam-het-trach-nhiem"
-  },
-  {
-    "file": "audio/04.mp3",
-    "kind": "life",
-    "title": "biet-du"
-  },
-  {
-    "file": "audio/05.mp3",
-    "kind": "life",
-    "title": "bat-dau-lai"
-  },
-  {
-    "file": "audio/06.mp3",
-    "kind": "life",
-    "title": "cha-me-gia"
-  },
-  {
-    "file": "audio/07.mp3",
-    "kind": "life",
-    "title": "buong-tay-voi-con"
-  },
-  {
-    "file": "audio/08.mp3",
-    "kind": "life",
-    "title": "suc-khoe"
-  },
-  {
-    "file": "audio/09.mp3",
-    "kind": "life",
-    "title": "thi-phi"
-  },
-  {
-    "file": "audio/10.mp3",
-    "kind": "life",
-    "title": "biet-on-dieu-nho"
-  },
-  {
-    "file": "audio/11.mp3",
-    "kind": "life",
-    "title": "co-don"
-  },
-  {
-    "file": "audio/12.mp3",
-    "kind": "life",
-    "title": "ngu-ngon"
-  },
-  {
-    "file": "audio/13.mp3",
-    "kind": "sutra",
-    "title": "kinh-tam-dan-dau"
-  },
-  {
-    "file": "audio/14.mp3",
-    "kind": "sutra",
-    "title": "kinh-han-thu"
-  },
-  {
-    "file": "audio/15.mp3",
-    "kind": "sutra",
-    "title": "kinh-thang-minh"
-  },
-  {
-    "file": "audio/16.mp3",
-    "kind": "sutra",
-    "title": "kinh-loi-noi-va-viec-lam"
-  },
-  {
-    "file": "audio/17.mp3",
-    "kind": "sutra",
-    "title": "kinh-nguoi-tri"
-  },
-  {
-    "file": "audio/18.mp3",
-    "kind": "breath",
-    "title": "huong-dan-tho"
-  },
-  {
-    "file": "audio/19.mp3",
-    "kind": "remind",
-    "title": "nhac-tuong-tac"
-  },
-  {
-    "file": "audio/20.mp3",
-    "kind": "close",
-    "title": "loi-chuc-ket"
-  }
+{"file": "audio/00.mp3", "kind": "welcome", "title": "loi-chao-mo-dau"},
+{"file": "audio/01.mp3", "kind": "life", "title": "met-moi"},
+{"file": "audio/02.mp3", "kind": "life", "title": "dung-so-sanh"},
+{"file": "audio/03.mp3", "kind": "life", "title": "lam-het-trach-nhiem"},
+{"file": "audio/04.mp3", "kind": "life", "title": "biet-du"},
+{"file": "audio/05.mp3", "kind": "life", "title": "bat-dau-lai"},
+{"file": "audio/06.mp3", "kind": "life", "title": "cha-me-gia"},
+{"file": "audio/07.mp3", "kind": "life", "title": "buong-tay-voi-con"},
+{"file": "audio/08.mp3", "kind": "life", "title": "suc-khoe"},
+{"file": "audio/09.mp3", "kind": "life", "title": "thi-phi"},
+{"file": "audio/10.mp3", "kind": "life", "title": "biet-on-dieu-nho"},
+{"file": "audio/11.mp3", "kind": "life", "title": "co-don"},
+{"file": "audio/12.mp3", "kind": "life", "title": "ngu-ngon"},
+{"file": "audio/13.mp3", "kind": "sutra", "title": "kinh-tam-dan-dau"},
+{"file": "audio/14.mp3", "kind": "sutra", "title": "kinh-han-thu"},
+{"file": "audio/15.mp3", "kind": "sutra", "title": "kinh-thang-minh"},
+{"file": "audio/16.mp3", "kind": "sutra", "title": "kinh-loi-noi-va-viec-lam"},
+{"file": "audio/17.mp3", "kind": "sutra", "title": "kinh-nguoi-tri"},
+{"file": "audio/18.mp3", "kind": "breath", "title": "huong-dan-tho"},
+{"file": "audio/19.mp3", "kind": "remind", "title": "nhac-tuong-tac"},
+{"file": "audio/20.mp3", "kind": "close", "title": "loi-chuc-ket"}
 ]

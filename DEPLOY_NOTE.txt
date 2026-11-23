@@ -1,77 +1,29 @@
-Phong Live v0.1.37 - Name-swap queue + nearest seat first (#64 follow-up)
-Trang ordered BUILD 2026-11-21 ~14:16 +07 ("lam thu di"), with two
-corrections 14:24 + 14:28 (swap, not recall; queue, not a single swap).
+Phong Live v0.1.40 - #65 fix: close the handover leak — at most ONE person standing-still
+Trang ordered BUILD 2026-11-22 21:55 +07 ("Doc binh luan cua Cuu roi sua luon").
 
-Base: v0.1.36 (Drive folder phong-live-v0.1.36/, cache-39) — delivered
-2026-11-21 ~13:29, self-test 90 PASS 0 FAIL, waiting for Cuu
-verification. KEEPS everything v0.1.36 had:
-  #36 Wake Lock, #37 bed-set rotation (7 bed-*.mp3), #38 piece-18 pauses
-  (audio/18.mp3 1,348,380 B), #40 bed watchdog (4 s), #39 program board,
-  #46 girl actors FEMALE ONLY 3.0 m, #29 Supabase cross-device channel
-  'phong-live:room', #62 idle demo + ambient cycle, #64 continuous demo
-  pipeline (15 s cadence, distance-aware departures, rising wave,
-  fade-out return, fortune persists 2 min), carpet 2.4 m, cushions
-  0.40 m x 0.01 m, 24 fake devotees + replacement.
+Base: v0.1.39 (Drive folder phong-live-v0.1.39/, cache-42) — Cuu FAIL 2026-11-22 21:07 +07 (handover leak, maxSS=2, ~1-2 s per handover). KEEPS everything v0.1.39 had except the items below.
+  #36 Wake Lock, #37 bed-set rotation (7 bed-*.mp3), #38 piece-18 pauses, #40 bed watchdog (4 s), #39 program board, #46 girl actors FEMALE ONLY 3.0 m, #29 Supabase cross-device channel 'phong-live:room', #62 idle demo + ambient cycle, carpet 2.4 m, cushions 0.70 m x 0.02 m, 24 fake devotees + replacement, #65 positional queue + seated shifts + reading-row FIFO + Vietnamese board + private panel + facing rules (v0.1.38/39).
 
-Why this build: in v0.1.36 a real "lay" arriving mid-pipeline waited
-74 s — runCommand awaited the drain of ALL in-flight demo turns
-(up to 4 planned turns x ~20 s each). Trang: one turn is 20 s
-(walk ~5 + bow 3 + draw 2 + wait 10) — a real guest should wait at
-most ONE turn, not four.
+What #65 fix changes (only index.html — 133 diff lines — + sw.js cache-43 differ from v0.1.39):
+  CUU'S FAIL VERDICT (comment 7080315663, 2026-11-22): handover leak — Koda's own renders caught it (handover.png: one standing still on a cushion at the carpet edge + Minh An already walking mid-carpet; readers-916.png: one walking + one standing still facing the camera; queue-advance-b.png: one standing at the bow point + Thien Hanh walking); independent sampling maxSS=2 (round H 721 samples, round I 306, round J 1535; phase P1 clean demo 0 ss>=2 — leak is brief but real). FIX LIST: the next head stands ONLY when the previous performer is ALREADY WALKING AWAY (walk clip active + moving toward the reading row, clear of the stage area); acceptance = handover photo series + ss>=2 hunt, no frame with 2 standing at the stage area, no ss=2 sample; re-prove S1 + S2, fortune 120 s precisely, guest.html 2-tab (or leave for Anita's live test if VM stays blocked); keep everything that passed.
+  ROOT CAUSE (proven by probe-hunt79 on v0.1.39 — FAIL, 7,084 samples, maxSS=2, 10 ss=2 samples, all guest-path): wall-clock gates open too early on a slow renderer — the tween engine is rAF-driven with dt capped at 0.1 s/frame, so tween time runs far slower than Date.now() on a slow renderer. Two mechanisms proven with named actors/clips/seats: (A) walkOutActor yield on guest join — the yielded fake stood up (standUp 0.9 s, clip 'idle') with NO stage check (caught +720.3-720.7 s and +915.5-916.2 s); (B) doRaLay during the 0.4 s turn — the mat is freed at stage-block end BEFORE the previous performer's 0.4 s faceToward, and doRaLay never checked the v0.1.39 time cap (caught +786.1 s and +987.4 s). Ambient was NOT implicated in any caught event (ambientActor null in all 10) but gets a guard anyway.
+  THE FIX — new shared state-based gate demoStageClearForRise() + demoLastStageActor: returns false if demoStageHolder set, or nguoiDangLay set, or any demoLivePlans plan is in state 'arrived'; else true iff the tracked last-stage actor is null/dead/gone, or seated, or clip 'walk' AND > 1.5 m from the bow point. Reads LIVE state (holder/mat/clip/position), never a timestamp — frame-rate immune. The 1.5 m threshold (vs the 1.0 m gate in demoWaitStageClear) orders the demo head's stage claim BEFORE the gate opens, so a guest cannot steal the stage from a waiting demo head. The gate now guards EVERY stand-up path: demoTick head rise (time cap kept as backstop), doRaLay (immediate fast-fail REMOVED; waits up to 30 s, poll 250 ms, for the gate, then stands; timeout -> {ok:false, loi:'dang ban'}), walkOutActor (now only called by doRemovePhatTu; waits up to 30 s for the gate, else fades out seated), runAmbient (added || !demoStageClearForRise()).
+  doAddPhatTu yield NO LONGER calls walkOutActor — the yielded fake fades out while SEATED (meditate clip, fadeActor 1.5 s, busy set first, seat cleared only if still theirs); join is faster (no 8 s walk-out) and can never read as standing-still.
+  walkToReadingRow sets demoLastStageActor at walk start (covers demo + guest xinXam + veCho exits); runDemoTurn sets it at the cap line, BEFORE the 0.4 s faceToward.
+  runDemoTurn readRow-full fade: gate stays CAPPED through the fade, released only AFTER it completes; fading actor set to clip 'walk' during the fade. Abandon fade (stage-busy-at-gate): setClip 'walk' before the fade. demoWaitStageClear bound 4 s -> 30 s (waiting is safe — the waiter alone reads ss=1 while the previous walks away). doXinXam + doVeCho fade paths: setClip 'walk' before the fade + gate released only after the fade.
+  Deliberate fail-safe: if walkToReadingRow throws, the tracked actor may stay standing with the gate closed -> the pipeline stalls rather than leaking.
+  UNCHANGED from v0.1.39: positional queue + seated shifts, reading-row FIFO + individual 2-min clocks + shift-up, Vietnamese board ("Xin Xam" + "So xam: <n>", number + name + rank only), private fortune panel only on the drawer's client, 0.70 m cushions, facing rules (performer faces ONLY the Buddha through bow + draw + wait; all seated backs to camera), guest.html (120 s xinXam timeout + computed-style panelVisible), carpet 2.4 m, stage block bow ~3 s + draw 2 s + wait 10 s, walk speed 1.0 m/s, all v0.1.37 base features.
 
-New in v0.1.37 (all in index.html; sw.js only cache/version):
-  - NAME-SWAP QUEUE: when a real "lay" arrives while demo turns are
-    in flight, the guest takes over the NEAREST in-flight demo
-    performer (still walking in, nearest to the one who is bowing —
-    usually a few metres away, already en route). The performer
-    takes the real guest's name (tag redrawn); the seated real-guest
-    actor takes the performer's fake name and stays put. The renamed
-    performer walks the remaining distance and performs the REAL
-    3-bow sequence, then waits for xin xam / ve cho as usual. The
-    other in-flight performers KEEP GOING (no recall) and queue
-    behind the real guest; the bower is never swapped and always
-    finishes. Each further real guest takes the next-nearest
-    still-unclaimed performer (B, then C, then D). If no performer
-    is claimable (only the bower is in flight), the guest waits for
-    the next rise (bounded 25 s) or walks from their own seat.
-    Real raLay now resolves in ~one turn (target bow start <= 20 s)
-    instead of ~74 s.
-    Consequence: the #61 listener's 65 s timeout is plenty again —
-    NO listener timeout raise is needed.
-  - GATE-RACE FIX (Cuu verified v0.1.36 FAIL, comment 7060160965):
-    3 demo performers stood on the bow point AT ONCE for ~40 s, 2
-    bowing at the same time. Root cause: the stage gate granted entry
-    by resolving the waiter's promise, but demoStageHolder was only
-    set after the final 1.05 m step (~1 s later), so a second advance
-    in that window admitted the next performer too. Fixed: the stage
-    is now CLAIMED synchronously at grant time (demoStageMaybeAdvance
-    sets demoStageHolder before resolving), and the stage-end clears
-    are guarded to what the turn still holds. The race was latent in
-    v0.1.36's gate; the swap queue (two claimed turns near the stage
-    at once) is what made it reachable. Self-test: 0 double-stage in
-    6 probe attempts, max 1 performer ON the bow point (within
-    0.3 m), max 1 bowing at a time.
-  - GATE PRIORITY for claimed turns: a swapped-in real guest jumps
-    the gate queue and waits only for the current bower to finish —
-    never for the demo turns queued behind them. Without this,
-    correct serialization made the first guest wait behind every
-    queued demo turn (50 s measured, 146 s worst case). Among claimed
-    waiters, FIFO (guest 2 waits behind guest 1's full turn: 56 s
-    measured — by design, still inside the 65 s listener timeout).
-  - NEAREST SEAT FIRST: the planner prefers the NEAREST eligible seat
-    (shortest demo path to the bow point) instead of cycling through
-    the seats in order, so most turns are ~20 s and the pipeline
-    carries fewer long walks. Fairness: a seat is not picked again
-    within the last 6 picks; far seats still get turns, just less
-    often, always with the distance-aware early departure (A8/A9).
-    Walk speed stays 1.0 m/s, never faster.
-  - Nothing else changes in normal operation (no real guest waiting):
-    15 s cadence, ~15 s arrival gaps, rising wave, fortune persists
-    2 min decoupled, carpet 2.4 m, cushions 0.40 m x 0.01 m, no demo
-    label, thienNhom pause, ambient 30-45 s, real-command priority.
+Self-test (headless, production mode): test79a run 2 — 149 PASS, 0 FAIL (EXIT=0).
+  probe-hunt79b (same phases/sampler as the probe that caught the leak): PASS — 7,077 samples, maxSS=1, maxUp=4, 0 ss=2 samples, roomMaxSS=1 (1,442 room samples). Phase A pure demo 12 min: 0 ss2. Phase B: S1 add G02, raLay {ok:true}, xinXam que 15; S2 guest 1 xinXam que 23, guest 2 raLay {ok:true}, xinXam que 31 — all 0 ss2.
+  Max standing-still == 1, 0 violations (node 1,077 samples + room __standing 546 samples; clip-based sampler). Dedicated ss>=2 hunt (Cuu round J P1 style): ss2events=0. Phantoms 0. Max upright (standing + walking) = 3, handover overlap ~324 s — two people walking past each other, never a waiting crowd. Facing 0 violations. Turn 23 s (walk 6 + bow 4 + draw 2 + wait 10); bow-start gaps [26x6] s (slow VM; design ~22 s); next head rises [19x6] s after the previous stage start.
+  Fortune 2-min hold measured PRECISELY (new 9i5/9i6): board +117 s still shows que 8 "Phong ba lu khach" (Ha), +119 s cleared (only "Xin Xam") — bracketing the true 120 s mark (draw log line is written ~2 s after the timer starts, so the true clear is at log+118 s) with 1 s margin each side. Poem + interpretation ABSENT from the broadcast room DOM (9i7, direct check: que 8, inDom=false, interpInDom=false).
+  Reading row fills in order G19, G20, G21, G40, G41, G40; reader #2's own clock 121 s; board +60 s shows que 8, +130 s cleared; no shared reader seats. Single guest: join G02, head 1 s, bow 26 s, resolve 38 s {ok:true}, que 23, reading row G40. Two guests FIFO: guest 1 bow 27 s / resolve 39 s (que 84), guest 2 bow 70 s / resolve 83 s (que 23), reading row G19/G21. Two-client: private panel VISIBLE on the guest client only (que 47, len 240), broadcast board number+name+rank only, reading-row seat G19; page 5: 11 PASS, 0 FAIL. Renders in renders/ (rows, stage-back, handover series 1/2/3, board close-up, queue advance a/b, readers 9:16, guest-panel + broadcast-board) — real screenshots at the decisive moments, per Anita comment 20.
+  Test-only fix found in run 1: 9i5 checked the fortune at log+119 s, but the board clears at log+118 s (timer starts at showFortune, draw log ~2 s later) — fixed to +117 s shows / +119 s clear. Run 1 was 148 PASS, 1 FAIL (only 9i5); run 2 is the clean full run on the final build.
 
-Only index.html + sw.js changed vs v0.1.36 (docs + renders refreshed).
-sw cache-40. See REPORT.md + KODA_GHI_CHU.md for the change list and
-headless self-test results (incl. the measured real-raLay waits table).
-Test link only, pending Cuu verification + Anita review. Cuu verifies
-v0.1.36 first, then v0.1.37.
+Flags for Anita (not blocking — see REPORT.md §4):
+  - Second guest's raLay resolves 83 s — OVER the #61 listener's 65 s timeout. Consider ~75-90 s (needs her approval); the listener was NOT changed.
+  - #61 listener addPhatTu timeout still 60 s vs join ~60 s by design (guest.html now 90 s). Recommend ~90 s — needs her approval.
+  - maxUpright 3 / overlap ~324 s is informational (walking past each other, nobody standing still waiting).
+  - Bow-start gaps 26 s on the slow VM vs ~22 s design — handover feel needs a real-phone eyeball.
+  - Real Supabase cloud WebSocket + real phone audio still unverified headless (mock local only); the live two-device check stays for Anita's live test.
