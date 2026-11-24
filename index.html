@@ -951,6 +951,60 @@ const girlWaiters = [];
 const GIRL_WALK_SPEED = 1.0;          /* m/s on the floor */
 const GIRL_WALK_TIMESCALE = 0.57;     /* re-derived for the 3.0 m fit (see above) */
 const GIRL_BOW_TIMESCALE = 1.5;       /* bow clip 6.0 s -> 4.0 s per bow */
+/* v0.1.41 (#75 ITEM C, Anita): seated hands rest palms-down on the
+   thighs. The meditate clip is STATIC (2 identical keys, t=0 and
+   t=3) with the arms hanging at the sides — hands dangle in mid-air
+   beside the thighs, palms facing inward. Fix: a small constant
+   per-bone Euler offset, post-multiplied onto the clip quaternion
+   and BAKED into the meditate clip at load (bakeSeatedHandPose,
+   same clone-and-edit pattern as zeroRootMotion). Solved by LM + a
+   1-D pronation scan (diag-hands-solve3.js): target = thigh segment
+   at 0.45 + 0.21 lift (upper thigh, near the hip — the mid-thigh
+   point is 0.07 m beyond the arm's reach); position residual 0.006 /
+   0.013 m; palm 64 deg / 51 deg off straight down — that is the
+   ANATOMICAL BEST for this model (the forearm stays mostly
+   vertical, so the fingers point down-forward and the palm can only
+   face down-and-back; a fully-down palm would need the forearm
+   horizontal, i.e. the hand at the knee, out of reach). The right
+   side was refined once after the first bake
+   (diag-hands-refine.js: RightArm x -0.1375, RightForeArm z +0.15
+   on top of the solve3 knobs — the first bake left the right hand
+   0.097 m off the target; the refined bake measures 0.027 m). The
+   render is the judge: hands visibly ON the thighs, not floating. Bow /
+   walk / sit clips are untouched (meditate only).
+   BAKED, not applied per-frame in animate(): THREE's PropertyMixer
+   SKIPS writing a bone when the accumulated value is unchanged from
+   the previous frame (apply() compares the two interleaved accu
+   buffers), and the meditate clip is static — so a per-frame
+   post-multiply ACCUMULATES (the hand drifted metres in test80a
+   run 1: L=1.222 m). Baking puts the corrected pose in the clip
+   data itself, so the mixer writes it once and leaves it alone. */
+const HAND_POSE_EULER = {
+  mixamorigLeftArm: [-0.174, 0, 0.158],
+  mixamorigLeftForeArm: [-0.081, 0.70, 0.064],
+  mixamorigRightArm: [-0.178, -0.022, 0.158],
+  mixamorigRightForeArm: [0.096, 1.00, -0.189],
+};
+/* v0.1.41 (#75 ITEM C): bake the seated hand pose into the meditate
+   clip — clone it, then post-multiply the HAND_POSE_EULER offset
+   onto every keyframe of the four arm quaternion tracks. */
+function bakeSeatedHandPose(clip) {
+  if (!clip) return null;
+  const c = clip.clone();
+  for (const track of c.tracks) {
+    const parts = track.name.split('.');
+    const e = HAND_POSE_EULER[parts[0]];
+    if (!e || parts[1] !== 'quaternion') continue;
+    const dq = new THREE.Quaternion().setFromEuler(new THREE.Euler(e[0], e[1], e[2]));
+    const q = new THREE.Quaternion();
+    for (let i = 0; i < track.values.length; i += 4) {
+      q.set(track.values[i], track.values[i + 1], track.values[i + 2], track.values[i + 3]);
+      q.multiply(dq);
+      track.values[i] = q.x; track.values[i + 1] = q.y; track.values[i + 2] = q.z; track.values[i + 3] = q.w;
+    }
+  }
+  return c;
+}
 function zeroRootMotion(clip) {
   if (!clip) return null;
   const c = clip.clone();
@@ -977,6 +1031,7 @@ loadFitted('models/co-gai.glb', 3.0, (wrap, m, anims) => {
   girlProto = wrap;
   for (const a of (anims || [])) girlClips[a.name] = a;
   girlWalk = zeroRootMotion(girlClips.walk);
+  girlClips.meditate = bakeSeatedHandPose(girlClips.meditate); /* v0.1.41 (#75 ITEM C): hands on thighs, baked into the clip */
   girlWaiters.splice(0).forEach((fn) => fn());
 }, 0.979);
 
@@ -993,24 +1048,45 @@ let lastQue = null;       /* { soQue, tenQue, nguoi } */
 let nguoiDangLay = null;  /* name of the ONE devotee currently out bowing/waiting, or null */
 let deepMeditation = false;
 
+function drawNameTag(g, W, H, name) {
+  g.clearRect(0, 0, W, H);
+  g.font = 'bold ' + (name.length > 14 ? 44 : 56) + 'px Arial, "Helvetica Neue", sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 10; g.strokeStyle = 'rgba(30,16,4,.85)';
+  g.strokeText(name, W / 2, H / 2);
+  g.fillStyle = '#ffe9b8'; g.fillText(name, W / 2, H / 2);
+}
 function nameSprite(name) {
-  const tex = canvasTexture(512, 128, (g, W, H) => {
-    g.clearRect(0, 0, W, H);
-    g.font = 'bold ' + (name.length > 14 ? 44 : 56) + 'px Arial, "Helvetica Neue", sans-serif';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.lineWidth = 10; g.strokeStyle = 'rgba(30,16,4,.85)';
-    g.strokeText(name, W / 2, H / 2);
-    g.fillStyle = '#ffe9b8'; g.fillText(name, W / 2, H / 2);
-  });
+  const tex = canvasTexture(512, 128, (g, W, H) => drawNameTag(g, W, H, name));
   const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
   sp.scale.set(1.9, 0.475, 1);
   return sp;
 }
-/* v0.1.37: redraw an actor's name tag in place (name-swap queue).
-   The sprite object and its material stay put — only the canvas
-   texture is replaced — so an in-flight fade (which captured
+/* v0.1.41 (#75 ITEM B): redraw an actor's name tag in place (the
+   queue advances by NAME — bodies never move). Re-implemented from
+   v0.1.37 (removed in v0.1.39 with the name-swap queue): the sprite
+   object and its material stay put — only the canvas texture is
+   replaced — so an in-flight fade (which captured
    actor.tag.material) keeps fading the same sprite, and the tag
    keeps its position / scale / opacity. The old texture is disposed. */
+function renameActorTag(actor, newName) {
+  if (!actor.tag || !actor.tag.material) return;
+  const old = actor.tag.material.map;
+  actor.tag.material.map = canvasTexture(512, 128, (g, W, H) => drawNameTag(g, W, H, newName));
+  actor.tag.material.needsUpdate = true;
+  if (old) old.dispose();
+}
+/* v0.1.41 (#75 ITEM B): relabel an actor in place — tag + name +
+   the actors Map key. The BODY does not move; only the identity
+   advances. Callers must relabel tail-first (see queueAdvanceNames)
+   so no name is ever duplicated in the Map mid-cascade. */
+function renameActor(actor, newName) {
+  if (!actor || actor.name === newName) return;
+  actors.delete(actor.name);
+  actor.name = newName;
+  actors.set(newName, actor);
+  renameActorTag(actor, newName);
+}
 function makeActor(name, seat, isFake) {
   const group = new THREE.Group(); scene.add(group);
   const body = new THREE.Group(); group.add(body);
@@ -1077,18 +1153,52 @@ function faceToward(actor, dx, dz, dur) {
 /* Walk a list of floor waypoints. v0.1.31: the girl plays her real
    walk clip (legs alternate; Hips root motion zeroed so the feet
    match the ground). The old bob is gone. Pace is the clip's natural
-   pace sped up to GIRL_WALK_SPEED — steps land on the ground. */
-async function walkPath(actor, points) {
+   pace sped up to GIRL_WALK_SPEED — steps land on the ground.
+   v0.1.41 (#75 ITEM A): an optional endFace (radians) steers the
+   facing DURING the last leg's movement — the actor arrives already
+   facing the altar and sits at once, with no turn at the seat and no
+   rotation while seated (Anita: the v0.1.39 sit-first-then-turn reads
+   wrong on screen). The leg-start faceToward is skipped on that last
+   leg; earlier legs still aim before moving. A standing turn on the
+   'idle' clip at a seat must never come back. */
+async function walkPath(actor, points, endFace) {
   setClip(actor, 'walk');
-  for (const p of points) {
+  /* the last leg that actually moves (a trailing duplicate point is
+     skipped by the dist check below, so the steering must land on the
+     last MOVED leg, not merely the last listed point). */
+  let lastMoving = -1;
+  {
+    const run = actor.group.position.clone();
+    for (let li = 0; li < points.length; li++) {
+      const to = new THREE.Vector3(points[li][0], 0, points[li][1]);
+      if (run.distanceTo(to) >= 0.02) lastMoving = li;
+      run.copy(to);
+    }
+  }
+  for (let li = 0; li < points.length; li++) {
+    const p = points[li];
     const from = actor.group.position.clone();
     const to = new THREE.Vector3(p[0], 0, p[1]);
     const dist = from.distanceTo(to);
     if (dist < 0.02) continue;
-    await faceToward(actor, to.x - from.x, to.z - from.z, 0.3);
-    await tween(dist / GIRL_WALK_SPEED, (e) => {
-      actor.group.position.lerpVectors(from, to, e);
-    });
+    const lastLeg = li === lastMoving && endFace !== undefined && endFace !== null;
+    if (lastLeg) {
+      /* steer to endFace DURING the leg, shortest arc, so the actor
+         is already facing the altar at arrival. */
+      const rotFrom = actor.group.rotation.y;
+      let rotTo = endFace;
+      while (rotTo - rotFrom > Math.PI) rotTo -= Math.PI * 2;
+      while (rotFrom - rotTo > Math.PI) rotTo += Math.PI * 2;
+      await tween(dist / GIRL_WALK_SPEED, (e) => {
+        actor.group.position.lerpVectors(from, to, e);
+        actor.group.rotation.y = lerp(rotFrom, rotTo, e);
+      });
+    } else {
+      await faceToward(actor, to.x - from.x, to.z - from.z, 0.3);
+      await tween(dist / GIRL_WALK_SPEED, (e) => {
+        actor.group.position.lerpVectors(from, to, e);
+      });
+    }
   }
   setClip(actor, 'idle');
 }
@@ -1154,14 +1264,15 @@ function aisleX(seat) { return seat.x >= 0 ? 6.0 : -6.0; }
 async function walkInActor(actor, seat) {
   actor.group.position.set(0, 0, 15.9);
   actor.group.rotation.y = Math.PI;
-  await walkPath(actor, [[aisleX(seat), 13.8], [aisleX(seat), seat.z + 1.15], seatEntryPoints(seat), [seat.x, seat.z]]);
-  /* v0.1.39 (ss=2 fix): same as walkToReadingRow — sit first (clip
-     -> 'meditate' at once), then turn while seated, so a joining
-     guest never stands idle for 0.4 s at their seat while the next
-     head rises. Callers hold busy=true through this whole call. */
+  /* v0.1.41 (#75 ITEM A): endFace=Math.PI — the actor is steered to
+     face the altar DURING the last leg and sits at once. The v0.1.39
+     sit-first-then-turn (faceToward while seated) is REMOVED — Anita:
+     it reads wrong on screen. The last leg is straight -z, so the
+     actor already arrives facing pi; the endFace makes that a
+     guarantee, not an accident of the route. */
+  await walkPath(actor, [[aisleX(seat), 13.8], [aisleX(seat), seat.z + 1.15], seatEntryPoints(seat), [seat.x, seat.z]], Math.PI);
   actor.group.position.y = SEAT_REST_Y;
   await sitDown(actor);
-  await faceToward(actor, 0, -1, 0.4);
 }
 /* Walk an actor out of their seat to the door and remove them from the room. */
 async function walkOutActor(actor) {
@@ -1225,10 +1336,13 @@ function backMostFakeSeat() {
    seat, and nobody ever walks from a far row to the stage). So a real
    guest now yields the FIRST eligible fake scanning from the head
    side (G02, then G03, ...) — they sit one seat behind the head and
-   are promoted silently to G01 on the next departure, exactly Trang's
-   "thằng thứ 2 được đôn lên thứ 1" (person #2 promoted to #1). G01
-   itself is skipped: the guest is #2, not #1, until the pump
-   promotes them. Eligibility is the same as backMostFakeSeat. */
+   perform from their OWN near-head seat when the stage frees.
+   v0.1.41 (#75 ITEM B): they are NEVER promoted to G01 any more
+   (bodies do not move) — Trang's "thằng thứ 2 được đôn lên thứ 1"
+   now happens by NAME: the demo names advance around the guest, and
+   the guest's own name stays pinned to their own body. G01 itself
+   is skipped: the guest is #2, not #1. Eligibility is the same as
+   backMostFakeSeat. */
 function nearHeadFakeSeat() {
   for (let i = 1; i < QUEUE_CHAIN.length; i++) {
     const s = queueSeat(QUEUE_CHAIN[i]);
@@ -1406,11 +1520,14 @@ async function doRaLay(name) {
   actor.group.position.y = 0;
   await standUp(actor);
   /* v0.1.38 (A9): the seat is vacated NOW — the performer never returns
-     to it (reading row instead), so the queue pump refills it from the
-     next position behind while the guest walks to the stage. (runDemoTurn
-     already did this for demo turns; the real-guest path was missing it,
-     leaving the old seat phantom-claiming the actor.) */
+     to it (reading row instead), so the queue advances while the guest
+     walks to the stage.
+     v0.1.41 (#75 ITEM B): the advance is by NAME — queueAdvanceNames
+     relabels the demo bodies behind this seat one step toward the
+     front (the guest's own name stays pinned to their body) and fades
+     a new body into this seat carrying the front name. */
   seat.actor = null; actor.seat = null;
+  queueAdvanceNames(seat).catch(() => {});
   await walkPath(actor, [seatEntryPoints(seat), [0, seat.z + 1.15], [0, BOW_POINT.z + 1.05], [BOW_POINT.x, BOW_POINT.z]]);
   await faceToward(actor, 0, -1, 0.4);
   /* v0.1.31: three real bows — the bow clip (down and up) three times.
@@ -1729,18 +1846,22 @@ function doTrangThai() {
      than v0.1.38's ~15 s (stage block ~16 s + walk-in ~6 s ≈ 22 s
      between bow starts) — that is the consequence of the rule, and
      walk speed stays 1.0 m/s (never faster to cheat it).
-   - The queue advance itself is a SEATED GLIDE (seatedGlide): the
-     actor stays in the meditate pose and glides to the next seat at
-     1.0 m/s. The old stand-up / walk / sit-down shift wave is what
-     put up to 15 people upright at once in v0.1.38 — it is gone.
+   - The queue advance itself is by NAME (queueAdvanceNames,
+     v0.1.41 #75 ITEM B): when the head performer leaves, the demo
+     NAMES advance one seat toward the front (relabelled in place,
+     tail-first) and the vacated seat is refilled by a discreet
+     fade-in carrying the front name — NO body ever slides. The old
+     seated-glide shift (seatedGlide in the performing queue) is what
+     Anita cancelled: visible "ghost sliding". seatedGlide survives
+     ONLY for the reading row (readRowShift).
    - REAL GUESTS: the v0.1.37 name-swap is REMOVED (with one person
      standing there are no in-flight demo performers to swap onto).
-     A real guest waits SEATED in the positional queue until the pump
-     promotes them to the head seat (row 1, G01); only then do they
-     stand, when the stage is free, for the full real 3-bow sequence
-     + xinXam, then to the reading row like everyone else. Real
-     guests queue FIFO for the stage (stageLock). A guest who is not
-     yet in row 1 never walks from a far row to the stage.
+     A real guest waits SEATED on a near-head seat (G02/G03/G06)
+     until settled, then stands from their OWN seat when the stage
+     is free, for the full real 3-bow sequence + xinXam, then to the
+     reading row like everyone else. Real guests queue FIFO for the
+     stage (stageLock). A guest who is not yet in row 1 never walks
+     from a far row to the stage.
    - AMBIENT: a cycle starts ONLY when no demo turn is in flight, no
      real guest is performing or waiting, and nobody is standing-still
      — and a demo turn never starts while an ambient cycle is
@@ -1885,32 +2006,32 @@ function demoEligibleActor(seat) {
    picking, distance-aware departures, rising wave) is GONE — the queue
    IS the schedule now. Seated demo guests form ONE queue; the head is
    the seat nearest the carpet/stage side (row 1, inner column = G01).
-   When the head performer leaves, every queued guest silently shifts
-   ONE seat forward, gradually and one-by-one (a short discreet move
-   to the next seat, never a synchronized jump, never a walk across
-   the room). New guests enter at the BACK of the queue (the tail =
-   G22). The performer ALWAYS starts from the head seat, so the walk
-   to the stage is always the same short trip (~5.4 m); nobody ever
-   walks from a far row to the stage — the messy long walks are gone
-   by design. This SUPERSEDES the #64 distance-based departure
-   scheduling, the far-seat early-rise rules (A8/A9 there), the rising
-   wave (A12 there) and the standing-cap far-seat exception (A1 there):
-   in practice the cap is 2 standing in the stage pipeline (1 at the
-   stage + 1 waiting at the carpet edge) plus the queue shifters, who
-   move in the seating area, not at the stage — the measured standing
-   count is reported in the test log for Anita to rule on.
+   v0.1.41 (#75 ITEM B, Anita): the queue advances by NAME, NOT by
+   sliding bodies — when the head performer leaves, every queued
+   NAME advances one seat toward the front (relabelled in place,
+   tail-first; queueAdvanceNames), the vacated head seat is refilled
+   by a discreet fade-in carrying the front name, and every BODY stays
+   seated exactly where it is. The #65 seat-shifting mechanic is
+   CANCELLED as of this ticket — do not keep both. New guests enter
+   at the BACK of the queue (the tail = G22). The performer ALWAYS
+   starts from the head seat, so the walk to the stage is always the
+   same short trip (~5.4 m); nobody ever walks from a far row to the
+   stage — the messy long walks are gone by design. This SUPERSEDES
+   the #64 distance-based departure scheduling, the far-seat early-rise
+   rules (A8/A9 there), the rising wave (A12 there) and the
+   standing-cap far-seat exception (A1 there). The reading row is its
+   OWN FIFO (Trang 2026-11-22 12:43) and still glides seated when a
+   reader ahead fades out (readRowShift) — that glide is KEPT by
+   design; flag it to Anita/Cừu if the reading row must also go still.
    QUEUE_CHAIN is the advance order, head first: a single serpentine
    chain over the 24 occupied seats (rows 1-6, both banks) — left bank
    front->back on the inner column, across the back aisle (the ONE
    6.0 m crossing, G16 -3,6.6 -> G37 3,6.6, once per full cycle), then
-   right bank back->front. Every other shift is 2.0-2.4 m (one row or
-   one column). Row 7 (z=9.0) is NOT in the chain — it is the READING
-   ROW (Trang's decision, see below), empty by default.
-   The queue PUMP (queuePump, every demoTick) scans the chain
-   head-first and starts any shift whose target seat is empty and whose
-   occupant is free — shifts start one at a time as their target frees
-   up. The back seat (tail) is refilled by a discreet fade-in fake
-   (refillQueueBack) while attention is on the stage. */
+   right bank back->front. Row 7 (z=9.0) is NOT in the chain — it is
+   the READING ROW (Trang's decision, see below), empty by default.
+   The queue PUMP (queuePump, every demoTick) only refills an empty
+   chain seat by discreet fade-in; the advance itself happens in
+   queueAdvanceNames when a performer vacates their seat. */
 const QUEUE_CHAIN = ['G01','G02','G03','G06','G05','G04','G07','G08','G11','G10','G13','G16','G37','G34','G31','G32','G29','G28','G25','G26','G27','G24','G23','G22'];
 const QUEUE_HEAD_CODE = 'G01';
 const QUEUE_TAIL_CODE = 'G22';
@@ -1935,8 +2056,9 @@ const QUEUE_TAIL_CODE = 'G22';
 const READING_ROW_CODES = ['G19','G20','G21','G40','G41','G42'];
 const READING_ROW_SET = new Set(READING_ROW_CODES);
 const READ_SIT_MS = 120000;            /* reading time = the fortune's 2-min hold */
-let queueShiftCount = 0;               /* queue shifts started (for the test log) */
-let queueShiftsInFlight = 0;           /* shifts running right now */
+let queueShiftCount = 0;               /* v0.1.41: KEPT at 0 — the seat-shift queue (queueShift) was REMOVED by #75 ITEM B; the field stays in demoState() for compatibility. */
+let queueShiftsInFlight = 0;           /* v0.1.41: KEPT at 0 (same reason). */
+let queueNameAdvanceCount = 0;         /* v0.1.41 (#75 ITEM B): name advances started (the queue now advances by NAME, not by sliding bodies). */
 let queueRefillCount = 0;              /* back-seat fade-in refills */
 let readRow = [];                      /* [{ actor, seat, until, isReal }] — readers, oldest first */
 function queueSeat(code) { return seats.find((s) => s.code === code) || null; }
@@ -1949,13 +2071,16 @@ function queueLog(kind, extra) {
   try { console.log('[demo39] ' + kind + (extra ? ' ' + JSON.stringify(extra) : '')); } catch (e) {}
 }
 /* v0.1.39: a SEATED GLIDE — the actor stays in the meditate pose
-   and glides to the next seat at 1.0 m/s (the walk speed). Nobody
-   stands up for a queue shift any more: the old stand-up / walk /
-   sit-down shift wave is what put up to 15 people upright at once
-   in v0.1.38. Rotation is untouched — the actor keeps facing the
-   altar (backs to the camera) the whole glide. The actor stays
-   seated (SEAT_REST_Y) throughout, so the standing-still sampler
-   never counts a shifter. */
+   and glides to the next seat at 1.0 m/s (the walk speed). Rotation
+   is untouched — the actor keeps facing the altar (backs to the
+   camera) the whole glide. The actor stays seated (SEAT_REST_Y)
+   throughout, so the standing-still sampler never counts a glider.
+   v0.1.41 (#75 ITEM B): the PERFORMING queue no longer glides —
+   queueShift is REMOVED, bodies never slide. seatedGlide now serves
+   ONLY the reading row (readRowShift, Trang's 2026-11-22 12:43 rule:
+   readers shift up one seat when the reader ahead fades out) — that
+   glide is KEPT by design; flag it to Anita/Cừu if the reading row
+   must also go still. */
 async function seatedGlide(actor, fromSeat, toSeat) {
   const sx = actor.group.position.x, sz = actor.group.position.z;
   const distM = Math.hypot(toSeat.x - sx, toSeat.z - sz);
@@ -1966,28 +2091,12 @@ async function seatedGlide(actor, fromSeat, toSeat) {
   actor.group.position.x = toSeat.x; actor.group.position.z = toSeat.z;
   actor.group.position.y = SEAT_REST_Y;
 }
-/* One queue shift: a short discreet move to the next seat, SEATED.
-   The bookkeeping moves FIRST (the target seat is claimed and the
-   source freed as soon as the shift starts), so the pump can start
-   the next shift behind them while they are still gliding — the
-   queue advances as a slow wave, never a jump. */
-async function queueShift(actor, fromSeat, toSeat) {
-  fromSeat.actor = null;
-  toSeat.actor = actor;
-  actor.seat = toSeat;
-  actor.busy = true;
-  queueShiftCount++;
-  queueShiftsInFlight++;
-  queueLog('shift', { name: actor.name, from: fromSeat.code, to: toSeat.code, distM: Math.round(Math.hypot(toSeat.x - fromSeat.x, toSeat.z - fromSeat.z) * 10) / 10 });
-  try {
-    await seatedGlide(actor, fromSeat, toSeat);
-  } catch (e) {
-    try { console.log('[demo39] shift error: ' + String(e).slice(0, 200)); } catch (_) {}
-  } finally {
-    actor.busy = false;
-    queueShiftsInFlight--;
-  }
-}
+/* v0.1.41 (#75 ITEM B): queueShift is REMOVED — the seat-shifting
+   promotion mechanic verified in #65 is CANCELLED as of this ticket
+   (Anita: seated bodies visibly sliding across the floor reads as
+   "ghost sliding"). Do NOT re-add a shift loop: the queue now
+   advances by NAME (queueAdvanceNames below) and the pump only
+   refills empty seats. seatedGlide stays for the reading row only. */
 /* v0.1.39 (Anita correction, comment 7074749664 — at most ONE person
    standing at any time): the standing-still sampler. "Standing" means
    STANDING STILL — upright and not walking. A performer walking to
@@ -2058,37 +2167,20 @@ function demoStageClearForRise() {
   if (a.curClip === 'walk' && a.group.position.distanceTo(BOW_POINT) > 1.5) return true;
   return false; /* still turning / standing at the stage */
 }
-/* The queue PUMP — runs every demoTick (1 s). Scans the chain
-   head-first; starts any shift whose target seat is empty and whose
-   occupant is a free seated actor (fake or a waiting real guest — A9:
-   real guests drift forward in the queue too). Skips busy / involved /
-   ambient / reading actors and real guests who hold the mat. Also
-   refills the back seat (tail) when it is empty — the only seat the
-   pump never shifts into, so it is the only seat that needs a refill. */
+/* The queue PUMP — runs every demoTick (1 s).
+   v0.1.41 (#75 ITEM B): bodies NEVER move now. The queue advances
+   by NAME (queueAdvanceNames, called synchronously when a performer
+   vacates their seat) — the pump does NOT shift anyone. Its only job
+   is to refill an EMPTY chain seat with a discreet fade-in fake
+   (the tail is the usual case — a guest join / leave can also leave
+   a gap; any empty seat is refilled the same way). The old shift
+   loop + queueShift are REMOVED (Anita cancelled that mechanic). */
 function queuePump() {
   if (deepMeditation) return; /* v0.1.38: the pump runs even in ?demooff=1 (see demoTick) */
-  for (let i = 1; i < QUEUE_CHAIN.length; i++) {
-    const to = queueSeat(QUEUE_CHAIN[i - 1]);
-    const from = queueSeat(QUEUE_CHAIN[i]);
-    if (!to || !from) continue;
-    if (to.actor) continue;
-    const a = from.actor;
-    /* v0.1.38 (d21b fix): shift ANY free seated actor, not just fakes.
-       A9 says a waiting guest's avatar drifts forward row by row — and
-       a real guest parked at the tail (G22, where new guests enter)
-       BLOCKS the backward propagation if they never shift: the empty
-       seat stalls behind them and the queue shrinks by ~1 per turn
-       (run 5: queue 20, gap G23/G24/G26/G27 behind a just-joined
-       guest). Busy / involved / ambient / bowing / reading actors are
-       still skipped, so a claimed or performing guest never moves. */
-    if (!a || a.busy || !a.seated || a.dead || a.reading) continue;
-    if (ambientActorName === a.name) continue;
-    if (demoInvolvedNames.has(a.name)) continue;
-    if (nguoiDangLay === a.name) continue;
-    queueShift(a, from, to);
+  for (let i = 0; i < QUEUE_CHAIN.length; i++) {
+    const s = queueSeat(QUEUE_CHAIN[i]);
+    if (s && !s.actor) refillQueueBack(s);
   }
-  const tail = queueSeat(QUEUE_TAIL_CODE);
-  if (tail && !tail.actor) refillQueueBack(tail);
 }
 /* The vacated back seat is refilled DISCREETLY (A5 point 4): a new
    fake fades in while seated — no walk-in from the door, no pop — while
@@ -2107,13 +2199,15 @@ function nextQueueFakeName() {
   for (const [, n] of SEED_FAKE) if (!actors.has(n)) return n;
   return null;
 }
-async function refillQueueBack(tailSeat) {
-  if (!tailSeat || tailSeat.actor) return;
-  const name = nextQueueFakeName();
-  if (!name) return;
-  const actor = makeActor(name, tailSeat, true);
-  tailSeat.actor = actor; actor.busy = true; actors.set(name, actor);
-  actor.group.position.set(tailSeat.x, SEAT_REST_Y, tailSeat.z);
+/* Fade a new fake IN at a seat, seated, facing the altar (Math.PI).
+   The seat is claimed SYNCHRONOUSLY at entry (before the first
+   await), so the pump / advance can never double-fill it. Shared by
+   the tail refill and the name advance — the only two ways a new
+   body appears in the queue. */
+async function fadeInSeatedFake(name, seat) {
+  const actor = makeActor(name, seat, true);
+  seat.actor = actor; actor.busy = true; actors.set(name, actor);
+  actor.group.position.set(seat.x, SEAT_REST_Y, seat.z);
   actor.group.rotation.y = Math.PI;
   actor.tag.position.y = TAG_Y_SEAT; actor.seated = true;
   /* v0.1.39 (phantom fix): makeActor's fill() runs SYNCHRONOUSLY here
@@ -2122,13 +2216,73 @@ async function refillQueueBack(tailSeat) {
      while seated=true: visibly standing, invisible to the sampler.
      Boot fakes are fine (fill() runs late, after seated=true). */
   setClip(actor, 'meditate');
-  queueRefillCount++;
-  queueLog('refill', { name, seat: tailSeat.code });
   /* fadeActor applies the starting opacity (0) synchronously, so the
      refill never shows one frame at full opacity. The body is filled
      synchronously in makeActor once girlProto has loaded (after boot). */
   await fadeActor(actor, 0, 1, DEMO_FADE_MS);
   actor.busy = false;
+  return actor;
+}
+async function refillQueueBack(tailSeat) {
+  if (!tailSeat || tailSeat.actor) return;
+  const name = nextQueueFakeName();
+  if (!name) return;
+  queueRefillCount++;
+  queueLog('refill', { name, seat: tailSeat.code });
+  await fadeInSeatedFake(name, tailSeat);
+}
+/* v0.1.41 (#75 ITEM B — Anita): PROMOTE THE QUEUE BY SWAPPING
+   NAMES, not by sliding bodies. Called synchronously when a
+   performer vacates their queue seat to go to the stage (runDemoTurn
+   for a demo head, doRaLay for a real guest). The queue is an ordered
+   list of NAMES over ordered seats (head G01 first):
+   - the demo (fake) bodies behind the vacated seat keep their SEATS
+     and their BODIES — only their TAGS advance one step toward the
+     front: the body at chain position i takes the name that was at
+     i+1, tail-first (so no name is ever duplicated in the actors Map
+     mid-cascade — see renameActor);
+   - the vacated seat is refilled by a discreet fade-in of a NEW body
+     carrying the FRONT name (the name that just advanced into it);
+   - the last demo body in the cascade takes a FRESH pool name
+     (nextQueueFakeName — spares first, then freed boot names).
+   A REAL guest's name is PINNED to their own body: guest seats are
+   simply skipped in the cascade, so the demo names advance AROUND
+   them. The next performer always stands from the head seat G01
+   (the #65 head-seat rule, unchanged). The reading row is NOT in
+   the chain and never relabelled.
+   Pool note: 36 names for at most 24 queue + 6 reader slots, so the
+   pool can never exhaust in practice; if it ever did, the advance is
+   skipped whole (a half-cascade would duplicate a name) and the
+   pump refills the seat when a name frees. */
+async function queueAdvanceNames(vacatedSeat) {
+  if (!vacatedSeat) return;
+  const vi = QUEUE_CHAIN.indexOf(vacatedSeat.code);
+  if (vi < 0) return; /* not a queue seat (reading row) — nothing advances */
+  const demoSeats = [];
+  for (let i = vi + 1; i < QUEUE_CHAIN.length; i++) {
+    const s = queueSeat(QUEUE_CHAIN[i]);
+    if (!s || !s.actor) continue;
+    const a = s.actor;
+    if (!a.isFake || a.busy || !a.seated || a.dead || a.reading) continue;
+    if (demoInvolvedNames.has(a.name)) continue;
+    if (ambientActorName === a.name) continue;
+    if (nguoiDangLay === a.name) continue;
+    demoSeats.push(s);
+  }
+  const names = demoSeats.map((s) => s.actor.name);
+  const freshTail = nextQueueFakeName();
+  const frontName = names.length ? names[0] : freshTail;
+  if (!frontName) return; /* pool exhausted — cannot happen (36 > 30) */
+  if (names.length && !freshTail) return; /* half-cascade would duplicate a name — skip whole */
+  /* relabel TAIL-FIRST: body j takes names[j+1]; the last takes the
+     fresh name. Tail-first keeps every Map key valid at each step. */
+  for (let j = demoSeats.length - 1; j >= 0; j--) {
+    const newName = j + 1 < names.length ? names[j + 1] : freshTail;
+    renameActor(demoSeats[j].actor, newName);
+  }
+  queueNameAdvanceCount++;
+  queueLog('name-advance', { vacated: vacatedSeat.code, front: frontName, relabelled: demoSeats.length });
+  await fadeInSeatedFake(frontName, vacatedSeat);
 }
 /* Reading row: first free seat in fill order (G19, G20, G21, G40, G41, G42 — left bank inner->outer, then right bank). */
 function readRowFreeSeat() {
@@ -2194,17 +2348,17 @@ async function walkToReadingRow(actor, plan) {
   demoLastStageActor = actor; /* v0.1.40: the state gate (demoStageClearForRise) tracks THIS performer now — the next person stands only once they are observed walking away + clear of the stage area. */
   actor.group.position.y = 0;
   try {
-    await walkPath(actor, [[2.0, -6.5], [0, seat.z + 1.15], [seat.x, seat.z]]);
-    /* v0.1.39 (ss=2 fix): sit down FIRST (clip -> 'meditate' at
-       once), then turn to face the Buddha while seated. The old
-       order turned while standing (clip 'idle') for 0.4 s after
-       arriving — if the next head rose in that window, two actors
-       read standing-still at once (probe-ss2: reader at G19/G40
-       + head rising at G01). The turn is small (the last leg
-       already heads toward the Buddha) and reads as settling. */
+    /* v0.1.41 (#75 ITEM A): endFace=Math.PI — the performer is
+       steered to face the altar DURING the last leg and sits at once.
+       The v0.1.39 sit-first-then-turn (faceToward while seated) is
+       REMOVED — Anita: it reads wrong on screen. No idle-clip turn
+       at the seat any more, so the v0.1.39 ss=2 hazard the old order
+       was guarding against cannot recur on this path either: the
+       actor is on the 'walk' clip (moving) while turning, and on
+       'meditate' from the moment they sit. */
+    await walkPath(actor, [[2.0, -6.5], [0, seat.z + 1.15], [seat.x, seat.z]], Math.PI);
     actor.group.position.y = SEAT_REST_Y;
     await sitDown(actor);
-    await faceToward(actor, 0, -1, 0.4);
   } catch (e) {
     if (seat.actor === actor) seat.actor = null;
     if (actor.seat === seat) actor.seat = null;
@@ -2347,22 +2501,33 @@ function withStageLock(fn) {
   stageLock = run.catch(() => {});   /* a failed turn must not jam the queue */
   return run;
 }
-/* v0.1.39: wait until a real guest is SEATED at the head seat (row 1,
-   G01), promoted there silently by the queue pump. A real guest who
-   is not yet in row 1 never walks to the stage from a far row — the
-   pump promotes them first (each seated glide ~2-3 s; a tail guest
-   can need ~55 s to ride the whole queue). Returns true on success,
-   false on timeout — the caller then walks from wherever the guest
-   happens to be, rather than failing the command. */
+/* v0.1.41 (#75 ITEM B): a real guest is NEVER promoted to G01 any
+   more — bodies do not move, so the old "seated at G01" check would
+   always time out (120 s) and blow the #61 listener's 65 s timeout.
+   The guest joins at a NEAR-HEAD seat (doAddPhatTu: G02/G03/G06,
+   chain index 1-3) and performs from their OWN seat (doRaLay already
+   walks from the guest's own seat as a fallback). The wait is now
+   "seated + settled on a near-head chain seat (index <= 3)": the
+   guest counts as at the head the moment they sit down, so the demo
+   pipeline is blocked (realWaiters) from then on and the stage wait
+   below decides the turn order. The g2-deadlock rationale still
+   holds (demo turns run freely while the guest walks in — the wait
+   only passes once they are seated, so the pipeline is never blocked
+   by a guest still in the aisle). Returns true on success, false on
+   timeout — the caller then walks from wherever the guest sits. */
+function guestAtNearHead(guest) {
+  const a = actors.get(guest);
+  if (!a || a.dead || !a.seat || !a.seated || a.busy) return false;
+  const idx = QUEUE_CHAIN.indexOf(a.seat.code);
+  return idx >= 0 && idx <= 3;
+}
 async function demoWaitHeadSeat(guest, timeoutMs) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
-    const a = actors.get(guest);
-    if (a && !a.dead && a.seat && a.seat.code === 'G01' && a.seated && !a.busy) return true;
+    if (guestAtNearHead(guest)) return true;
     await new Promise((r) => setTimeout(r, 500));
   }
-  const a = actors.get(guest);
-  return !!(a && !a.dead && a.seat && a.seat.code === 'G01' && a.seated && !a.busy);
+  return guestAtNearHead(guest);
 }
 /* v0.1.38 (9k/9k2 fix): wait until the bow point is clear before the
    final step in. Polls every 100 ms for another live unseated actor
@@ -2434,10 +2599,16 @@ async function runDemoTurn(plan) {
     demoLog('rise', plan, { seated: actor.seated, rotY: Math.round(actor.group.rotation.y * 1000) / 1000 });
     actor.group.position.y = 0;
     await standUp(actor);                       /* now standing — the ONLY person standing-still */
-    /* v0.1.38 (A9): the head seat is vacated NOW — the queue pump
-       refills it from the next position behind, so the queue advances
-       while this performer walks to the stage. */
+    /* v0.1.38 (A9): the head seat is vacated NOW — the performer never
+       returns to it (reading row instead).
+       v0.1.41 (#75 ITEM B): the queue advances by NAME at once —
+       queueAdvanceNames relabels the demo bodies behind this seat
+       one step toward the front (tail-first, no body moves) and
+       fades a new body into this seat carrying the front name.
+       Fire-and-forget: the performer must keep walking to the stage;
+       the seat is claimed synchronously inside the advance. */
     seat.actor = null; actor.seat = null;
+    queueAdvanceNames(seat).catch(() => {});
     plan.state = 'walking';
     plan.walkStart = Date.now();
     /* v0.1.39: the performer walks the FULL route directly to the bow
@@ -2640,7 +2811,7 @@ function demoTick() {
   standingSample(); /* v0.1.39: the one-standing-still acceptance metric — sampled every tick, even in demooff mode */
   readRowTick(); /* fade out readers whose ~2 min is up */
   readRowPump(); /* v0.1.39: readers behind a faded-out reader shift up one seat (seated) */
-  if (!deepMeditation) queuePump(); /* advance the queue seat-by-seat + refill the back */
+  if (!deepMeditation) queuePump(); /* v0.1.41: the queue advances by NAME (queueAdvanceNames) — the pump only refills an empty seat */
   if (DEMO_OFF) return; /* scheduler inert (?demooff=1) — no demo turns, no ambient */
   if (!deepMeditation) {
     /* v0.1.39: ambient gets FIRST claim on an idle tick. runAmbient sets
@@ -2678,6 +2849,7 @@ function demoState() {
       head: QUEUE_HEAD_CODE, order: QUEUE_CHAIN.slice(),
       len: QUEUE_CHAIN.filter((c) => { const s = queueSeat(c); return s && s.actor; }).length,
       shifts: queueShiftCount, shiftsInFlight: queueShiftsInFlight, refills: queueRefillCount,
+      nameAdvances: queueNameAdvanceCount, /* v0.1.41 (#75 ITEM B): the queue advances by NAME now; shifts stays 0 */
       nextStepOutInS: Math.max(0, Math.round((demoNextStepOutAt - Date.now()) / 1000)),
     },
     readers: readRow.map((e) => ({ name: e.actor.name, seat: e.seat.code, untilInS: Math.max(0, Math.round((e.until - Date.now()) / 1000)), real: e.isReal })),
@@ -3436,16 +3608,17 @@ async function runCommand(cmd, args) {
      person standing): the v0.1.37 NAME-SWAP QUEUE is GONE. With one
      person standing there are no in-flight demo performers to swap
      onto, so a real raLay takes the direct path instead:
-     - the guest waits SEATED in the positional queue until the pump
-       promotes them to the head seat (row 1, G01) — demoWaitHeadSeat,
-       bounded by DEMO_QUEUE_WAIT_MS (120 s). A new guest joins one
-       seat behind the head (nearHeadFakeSeat, G02 first — v0.1.39:
-       the old back-most yield put them at the tail, 23 seats away,
-       and the queue only advances one seat per demo turn, so the
-       120 s wait always timed out), so the promotion is a single
-       silent glide on the next departure (~2 s + one turn);
+     v0.1.41 (#75 ITEM B): bodies never move now, so the guest is
+     NEVER promoted to the head seat — they perform from their OWN
+     near-head seat (doAddPhatTu seats them at G02/G03/G06, chain
+     index 1-3; demoWaitHeadSeat waits for "seated + settled on a
+     near-head seat", NOT for G01). The queue advances around them
+     by NAME (queueAdvanceNames skips real-guest seats; their own
+     name stays pinned to their own body).
+     - the guest waits SEATED in the near-head queue until settled
+       (demoWaitHeadSeat, bounded by DEMO_QUEUE_WAIT_MS (120 s));
      - then waits for the stage to free (demoWaitStageFree, same
-       bound) and walks the short head-seat trip to perform the full
+       bound) and walks the short near-head trip to perform the full
        real 3-bow sequence (doRaLay) + xinXam, then to the reading
        row like everyone else. A guest who is NOT in the queue (a
        reader in row 7, or an unknown name) skips the head-seat wait
@@ -3463,14 +3636,17 @@ async function runCommand(cmd, args) {
     return await withStageLock(async () => {
       const a0 = actors.get(guest);
       if (a0 && !a0.dead && !a0.out && !a0.reading) {
-        /* v0.1.39 (g2 deadlock fix): demo turns must run while the guest
-           waits for the HEAD seat — the head only vacates via a demo
-           turn, so counting the guest in realWaiters from the start
-           (which blocks demoCanPlan) deadlocked the promotion: the
-           guest sat at G02 forever, demoWaitHeadSeat timed out at
-           120 s, the room-side raLay resolved at ~178 s, and the
-           guest.html sbCall had already given up at 65 s. Demo turns
-           run freely until the guest reaches G01. */
+        /* v0.1.39 (g2 deadlock fix): demo turns must run while the
+           guest waits to settle — counting the guest in realWaiters
+           from the start (which blocks demoCanPlan) would stall the
+           room while they are still walking in. Demo turns run
+           freely until the guest is seated + settled on a near-head
+           seat (demoWaitHeadSeat).
+           v0.1.41 (#75 ITEM B): the v0.1.39 deadlock itself is GONE
+           — the guest is never promoted to G01 any more (bodies do
+           not move), so there is no promotion to deadlock; the wait
+           is only "seated + settled". The ordering (wait first,
+           realWaiters++ after) is kept. */
         const atHead = await demoWaitHeadSeat(guest, DEMO_QUEUE_WAIT_MS);
         if (!atHead) queueLog('guest-promote-timeout', { name: guest });
       }
