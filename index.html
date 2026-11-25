@@ -1329,7 +1329,7 @@ function backMostFakeSeat() {
 /* v0.1.39 (Anita's correction, comment 7074749664 — at most ONE person
    standing): the seat a NEW real guest takes. The v0.1.16 back-most
    yield put a guest at the TAIL (G22) — 23 seats from the head — and
-   the queue only advances one seat per demo turn (~22 s), so a tail
+   the queue only advances one seat per demo turn (~15 s, v0.1.42 — was ~22 s with the 10 s wait beat), so a tail
    guest needed ~8 min to reach the head and demoWaitHeadSeat (120 s)
    always timed out, falling back to a long walk from the far row
    (which Trang forbids: the performer ALWAYS starts from the head
@@ -1504,7 +1504,7 @@ async function doRaLay(name) {
      at the bow point). Wait (bounded 30 s) until the previous
      performer is observed walking away before standing up. The #61
      listener's 65 s timeout still covers this: the wait is at most
-     ~17 s (a full demo stage block) + the guest's own turn. */
+     ~7 s (a full demo stage block: bow ~4 s + draw 2 s, v0.1.42 — the 10 s wait beat is gone) + the guest's own turn. */
   const tStage0 = Date.now();
   while (!demoStageClearForRise() && Date.now() - tStage0 < 30000) {
     await new Promise((r) => setTimeout(r, 250));
@@ -1793,7 +1793,9 @@ function doTrangThai() {
      doRaLay route) -> arrive -> wait for the stage (FIFO, single
      occupancy) -> stage block: single bow, draw (board updates),
      wait 10 s for the successor -> walk back with fade-out near the
-     seat -> re-seat transparently -> fade in.
+     seat -> re-seat transparently -> fade in. (v0.1.42: the 10 s wait
+     is REMOVED — the performer leaves straight after the draw; see
+     the v0.1.42 block above the DEMO_* constants.)
    - Real commands always win: a real raLay arriving while demo turns
      are in flight is QUEUED in runCommand until the in-flight turns
      drain (bounded 120 s), then runs normally; no new demo turn
@@ -1837,15 +1839,17 @@ function doTrangThai() {
      row 1, ready. NOBODY stands and waits anywhere — no carpet-edge
      waiter, no early risers, no "max 3 standing".
    - The trigger: as soon as the current performer has FINISHED the
-     stage block (bow + draw + wait) and turned to leave, the person
-     sitting in row 1 STANDS UP and steps out to take their place —
-     the short head-seat-to-stage walk only (~5.4 m). The handover is
-     two people walking past each other: the previous performer walks
-     away toward the reading row WHILE the next walks in from row 1.
-     Neither stands still waiting. Turn cadence is therefore slower
-     than v0.1.38's ~15 s (stage block ~16 s + walk-in ~6 s ≈ 22 s
-     between bow starts) — that is the consequence of the rule, and
-     walk speed stays 1.0 m/s (never faster to cheat it).
+     stage block (bow + draw — v0.1.42: the 10 s wait beat is REMOVED,
+     Trang 2026-11-25) and turned to leave, the person sitting in row 1
+     STANDS UP and steps out to take their place — the short
+     head-seat-to-stage walk only (~5.4 m). The handover is two people
+     walking past each other: the previous performer walks away toward
+     the reading row WHILE the next walks in from row 1. Neither stands
+     still waiting. Turn cadence is therefore ~15 s between bow starts
+     (stage block ~6 s + walk-in ~6 s + rise/turn ~2-3 s) — v0.1.42
+     shortens the v0.1.39 ~22 s cadence (stage block ~16 s incl. the
+     10 s wait) by removing the wait; walk speed stays 1.0 m/s (never
+     faster to cheat it).
    - The queue advance itself is by NAME (queueAdvanceNames,
      v0.1.41 #75 ITEM B): when the head performer leaves, the demo
      NAMES advance one seat toward the front (relabelled in place,
@@ -1883,8 +1887,9 @@ function doTrangThai() {
    - FACING (Trang 2026-11-22 12:46): the performer bowing and
      drawing faces ONLY the Buddha/altar, never back toward the
      screen/camera — from standing up at the head seat until the end
-     of the wait beat (walk-out, bow, draw, 10 s wait); they turn
-     around ONLY when leaving, to walk to the reading row. ALL seated
+     of the draw (walk-out, bow, draw — v0.1.42: the 10 s wait beat
+     is removed, so they turn and leave at once); they turn around
+     ONLY when leaving, to walk to the reading row. ALL seated
      positions (performing queue AND reading row) face the altar —
      backs to the camera, no faces while seated. Faces show ONLY
      transiently while turning or walking (that comes from the
@@ -1892,13 +1897,43 @@ function doTrangThai() {
    - KEPT from v0.1.38: reading row (row 7, ~2 min, fade out),
      fortune board fully Vietnamese, private fortune panel only on
      the drawer's own client, cushions 0.70 m x 0.02 m, guest.html
-     test-only entry, carpet 2.4 m, stage block bow ~3 s + draw 2 s
-     + wait 10 s, name tags, and ALL v0.1.37 base features.
+     test-only entry, carpet 2.4 m, stage block bow ~4 s + draw 2 s
+     (v0.1.42: NO wait beat — the performer leaves straight after
+     the draw), name tags, and ALL v0.1.37 base features.
+   ===================================================================== */
+/* =====================================================================
+   v0.1.42 (Trang, 2026-11-25 ~21:12 — "Làm cả hai luôn", no ticket):
+   REMOVE THE 10 s POST-DRAW WAIT BEAT. After bowing + drawing, the
+   performer goes STRAIGHT to the reading row (row 7) — no standing at
+   the stage while the audience reads the fortune (the board itself
+   still holds the fortune ~120 s, decoupled). The next performer comes
+   in IMMEDIATELY while the previous is walking out — both in transit,
+   nobody standing still waiting. DEMO_WAIT_MS is REMOVED (it was the
+   #64 Amendment 11 wait beat: bow ~4 s + draw 2 s + wait 10 s); the
+   'wait' log line in runDemoTurn now records waitS 0 for continuity.
+   The state gate demoStageClearForRise() is UNCHANGED and still
+   governs every stand-up path — the next head stands only once the
+   previous performer is observed walking away (walk clip + moving +
+   clear of the stage area). Walk speed stays 1.0 m/s, never faster.
+   New cadence: stage block ~6 s (bow ~4 s + draw 2 s) + walk-in
+   ~6 s + rise/turn ~2-3 s ≈ 15 s between bow starts (was ~26 s on
+   the slow VM with the wait beat); a demo turn is ~13 s rise-to-done
+   (was ~23 s). Two-guest S2 guest 2 resolve was ~85 s (join->resolve,
+   incl. ~59 s seated wait) — expected ~75 s now.
+   Reading-row follow-on (same build): the faster cadence made the
+   row permanently full (6 seats x 16 s = 96 s < the 120 s clock),
+   so walkToReadingRow now DEFERS the seat choice to arrival when
+   the row is full — the oldest clock expires during the walk, the
+   pump shifts the rest up, the newcomer takes the freed last seat.
+   Eviction of the oldest survives only as a 30 s-bounded fallback.
+   queueAdvanceNames,
+   bakeSeatedHandPose, facing rules, reading-row logic, board, private
+   panel, cushions, carpet — all UNCHANGED.
    ===================================================================== */
 const DEMO_IDLE_MS = 15 * 1000;        /* A2 (#64): ~15 s of no real guest action */
 const DEMO_CHECK_MS = 1000;            /* scheduler tick — 1 s resolution */
 const DEMO_QUEUE_WAIT_MS = 120000;     /* max a real raLay waits for the stage to free (fallback path) */
-const DEMO_WAIT_MS = 10 * 1000;        /* A11 (#64): 10 s wait at the stage after the draw */
+/* v0.1.42: DEMO_WAIT_MS (A11 #64, 10 s wait at the stage after the draw) is REMOVED — Trang 2026-11-25: the performer goes straight to the reading row after the draw. */
 const DEMO_DRAW_MS = 2000;             /* A11 (#64): 2 s draw */
 const DEMO_FADE_MS = 1500;             /* A13 (#64): fade ~1-2 s */
 /* v0.1.39: DEMO_STEP_OUT_MS (v0.1.38 A5 — next head steps out at
@@ -2049,10 +2084,13 @@ const QUEUE_TAIL_CODE = 'G22';
    clock is their OWN (until = their draw + 120 s). When a reader's
    2 min are up and they fade out, every reader behind them SHIFTS UP
    one seat (seated glide, readRowPump) so the next reader takes seat
-   1 and keeps reading until THEIR 2 min are up. If the row is full,
-   the OLDEST reader fades out early to make room (a real guest keeps
-   reading on their private panel — the panel lifetime is tied to the
-   board hold, not the avatar). */
+   1 and keeps reading until THEIR 2 min are up. If the row is full when a performer arrives, they wait at the
+   aisle for the oldest clock to expire (v0.1.42 — the faster ~16 s
+   cadence made the row permanently full, so immediate eviction cut
+   every reader's clock to ~96 s and shift-up never fired); the
+   OLDEST reader fades out early ONLY if no seat frees within 30 s
+   (a real guest keeps reading on their private panel — the panel
+   lifetime is tied to the board hold, not the avatar). */
 const READING_ROW_CODES = ['G19','G20','G21','G40','G41','G42'];
 const READING_ROW_SET = new Set(READING_ROW_CODES);
 const READ_SIT_MS = 120000;            /* reading time = the fortune's 2-min hold */
@@ -2318,21 +2356,23 @@ async function readRowFadeOut(actor, evicted) {
    Returns the seat, or null if the row stayed full (the caller then
    fades the actor out where they stand). */
 async function walkToReadingRow(actor, plan) {
+  /* v0.1.42 (reading-row fix for the faster cadence): with the 10 s
+     wait beat gone, turns arrive every ~16 s, so 6 seats x 16 s = 96 s
+     < the 120 s reading clock — the row is ALWAYS full when the next
+     finisher arrives, and the old code evicted the oldest reader at
+     walk-start, ~24 s before their clock ended, so no reader ever got
+     their full 2 min and the shift-up pump never saw an empty seat
+     (test81a run 1: 9h2/9h3 FAIL, shifts=0). The fix defers the seat
+     choice: when the row is full, walk the seat-independent legs to
+     the aisle behind row 7 first, THEN choose the seat. By then the
+     oldest clock has usually expired on its own (it expires during
+     the ~20 s walk), readRowTick fades them, readRowPump shifts the
+     rest up, and the newcomer takes the freed last seat — full 120 s
+     clocks AND shift-up, exactly as Trang's 2026-11-22 rule says.
+     Eviction survives only as a bounded fallback (30 s). */
   let seat = readRowFreeSeat();
-  if (!seat) {
-    /* v0.1.39: the row is full — the OLDEST reader (closest to their
-       2-min expiry; prefer a settled one, not one mid-shift) fades
-       out early to make room. Claim their seat NOW and fade them
-       concurrently (do NOT await the fade — the new performer must
-       not stand waiting at the stage); the fade finishes (~1.5 s)
-       long before the ~19 s walk arrives. readRowFadeOut only clears
-       the seat if it is still theirs, so our claim survives. */
-    const oldest = readRow.find((e) => !e.actor.busy) || (readRow.length ? readRow[0] : null);
-    if (!oldest) return null;
-    seat = oldest.seat;
-    seat.actor = actor; actor.seat = seat;
-    readRowFadeOut(oldest.actor, true).catch(() => {});
-  } else {
+  const rowFullAtStart = !seat;
+  if (seat) {
     /* v0.1.38 (shoot fix): CLAIM the seat NOW, before the ~20 s walk.
        The old code only set seat.actor after the walk, so two performers
        finishing within one walk window both got the first free seat
@@ -2348,20 +2388,69 @@ async function walkToReadingRow(actor, plan) {
   demoLastStageActor = actor; /* v0.1.40: the state gate (demoStageClearForRise) tracks THIS performer now — the next person stands only once they are observed walking away + clear of the stage area. */
   actor.group.position.y = 0;
   try {
-    /* v0.1.41 (#75 ITEM A): endFace=Math.PI — the performer is
-       steered to face the altar DURING the last leg and sits at once.
-       The v0.1.39 sit-first-then-turn (faceToward while seated) is
-       REMOVED — Anita: it reads wrong on screen. No idle-clip turn
-       at the seat any more, so the v0.1.39 ss=2 hazard the old order
-       was guarding against cannot recur on this path either: the
-       actor is on the 'walk' clip (moving) while turning, and on
-       'meditate' from the moment they sit. */
-    await walkPath(actor, [[2.0, -6.5], [0, seat.z + 1.15], [seat.x, seat.z]], Math.PI);
+    if (rowFullAtStart) {
+      /* All six reading seats share z = 9.0, so the first two legs
+         ([2.0, -6.5] then [0, 10.15], the aisle behind row 7) do not
+         depend on which seat this performer will take. No endFace
+         here — the facing is steered on the final leg below. */
+      await walkPath(actor, [[2.0, -6.5], [0, 10.15]]);
+      /* Wait at the aisle for a natural fade + the shift-up cascade
+         to settle: a free seat that is still there 1.5 s later with
+         no glide in flight is a settled one (the 1.5 s covers the
+         1 s demoTick pump starting the cascade after a fade clears
+         a seat — claiming sooner would steal the seat the pump was
+         about to shift into). Clip 'walk' the whole time (walking
+         in place, never idle) so standingSample never reads this
+         performer as standing-still. Bounded 30 s — a demo reader's
+         remaining clock is at most ~24 s at walk-start, and the
+         cascade is ~10-15 s; the fallback below covers the rest
+         (e.g. a just-sat real-guest reader with a fresh clock). */
+      setClip(actor, 'walk');
+      const tWait0 = Date.now();
+      let freeSeat = null, freeSince = 0;
+      while (Date.now() - tWait0 < 30000) {
+        const f = readRowFreeSeat();
+        if (f && readShiftsInFlight === 0) {
+          if (freeSeat === f && Date.now() - freeSince >= 1500) { seat = f; break; }
+          if (freeSeat !== f) { freeSeat = f; freeSince = Date.now(); }
+        } else { freeSeat = null; }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      if (!seat) {
+        /* Fallback (v0.1.39 eviction, unchanged): the row is full —
+           the OLDEST reader (closest to their 2-min expiry; prefer a
+           settled one, not one mid-shift) fades out early to make
+           room. Claim their seat NOW and fade them concurrently; the
+           fade finishes (~1.5 s) long before the short final leg
+           arrives. readRowFadeOut only clears the seat if it is
+           still theirs, so our claim survives. */
+        queueLog('read-evict-wait-timeout', { name: actor.name, waitedS: Math.round((Date.now() - tWait0) / 1000) });
+        const oldest = readRow.find((e) => !e.actor.busy) || (readRow.length ? readRow[0] : null);
+        if (!oldest) return null;
+        seat = oldest.seat;
+        seat.actor = actor; actor.seat = seat;
+        readRowFadeOut(oldest.actor, true).catch(() => {});
+      } else {
+        seat.actor = actor; actor.seat = seat;
+      }
+      /* Final leg onto the chosen seat, facing the altar. */
+      await walkPath(actor, [[seat.x, seat.z]], Math.PI);
+    } else {
+      /* v0.1.41 (#75 ITEM A): endFace=Math.PI — the performer is
+         steered to face the altar DURING the last leg and sits at once.
+         The v0.1.39 sit-first-then-turn (faceToward while seated) is
+         REMOVED — Anita: it reads wrong on screen. No idle-clip turn
+         at the seat any more, so the v0.1.39 ss=2 hazard the old order
+         was guarding against cannot recur on this path either: the
+         actor is on the 'walk' clip (moving) while turning, and on
+         'meditate' from the moment they sit. */
+      await walkPath(actor, [[2.0, -6.5], [0, seat.z + 1.15], [seat.x, seat.z]], Math.PI);
+    }
     actor.group.position.y = SEAT_REST_Y;
     await sitDown(actor);
   } catch (e) {
-    if (seat.actor === actor) seat.actor = null;
-    if (actor.seat === seat) actor.seat = null;
+    if (seat && seat.actor === actor) seat.actor = null;
+    if (seat && actor.seat === seat) actor.seat = null;
     throw e;
   }
   actor.seated = true;
@@ -2396,11 +2485,13 @@ function readRowPump() {
     readRowShift(a, from, to);
   }
 }
+let readShiftsInFlight = 0;          /* v0.1.42: seated-glide shifts currently running (walkToReadingRow waits for the cascade to settle before claiming a freed seat) */
 async function readRowShift(actor, fromSeat, toSeat) {
   fromSeat.actor = null;
   toSeat.actor = actor;
   actor.seat = toSeat;
   actor.busy = true;
+  readShiftsInFlight++;
   const e = readRow.find((x) => x.actor === actor);
   if (e) e.seat = toSeat;
   queueLog('read-shift', { name: actor.name, from: fromSeat.code, to: toSeat.code });
@@ -2408,7 +2499,7 @@ async function readRowShift(actor, fromSeat, toSeat) {
     await seatedGlide(actor, fromSeat, toSeat);
   } catch (err) {
     try { console.log('[demo39] read-shift error: ' + String(err).slice(0, 200)); } catch (_) {}
-  } finally { actor.busy = false; }
+  } finally { actor.busy = false; readShiftsInFlight--; }
 }
 /* The head performer for the next turn: the head seat first; if a
    REAL guest sits at the head, the demo never puppets them — perform
@@ -2428,9 +2519,10 @@ function demoHeadPerformerSeat() {
    started walking away (demoNextStepOutAt, set in walkToReadingRow),
    walks the short head-seat trip DIRECTLY to the bow point (no
    carpet-edge wait — there is no waiter any more), performs
-   (single bow + draw + 10 s wait, facing the altar), then goes to
-   the READING ROW (never back to a seat). No 4-ahead planning, no
-   distance-based departures, no name-swap (removed in v0.1.39). */
+   (single bow + draw, facing the altar — v0.1.42: NO 10 s wait beat,
+   straight to the reading row), then goes to the READING ROW (never
+   back to a seat). No 4-ahead planning, no distance-based departures,
+   no name-swap (removed in v0.1.39). */
 function demoStartHeadTurn() {
   if (!demoCanPlan()) return;
   const seat = demoHeadPerformerSeat();
@@ -2581,9 +2673,10 @@ async function demoWaitStageClear(plan) {
   return false;
 }
 /* One demo turn (v0.1.39): rise -> walk out DIRECTLY to the bow
-   point (no carpet-edge wait) -> stage (single bow, draw, 10 s wait,
-   facing the altar the whole time) -> turn (only now) -> reading row
-   (sit ~2 min, then fade out). Real guests keep their full
+   point (no carpet-edge wait) -> stage (single bow, draw — v0.1.42:
+   NO 10 s wait beat, straight to the reading row — facing the altar
+   the whole time) -> turn (only now) -> reading row (sit ~2 min,
+   then fade out). Real guests keep their full
    choreography (doRaLay/doXinXam) — this compressed stage sequence
    is demo-only (A6/A11). The next head stands only after THIS
    performer starts walking away (demoNextStepOutAt, set in
@@ -2662,22 +2755,16 @@ async function runDemoTurn(plan) {
     await tween(DEMO_DRAW_MS / 1000, () => {});
     plan.drawEnd = Date.now();
     demoLog('draw', plan, { que: que[0], drawS: Math.round((plan.drawEnd - plan.bowEnd) / 1000), rotY: Math.round(actor.group.rotation.y * 1000) / 1000 });
-    /* v0.1.39: NO turning mid-draw — the performer keeps facing the
-       altar / board for the whole bow + draw + read beat, and turns
-       only when leaving. The 10 s wait runs while the successor walks
-       in; the fortune is up and the audience reads it. The wait ends
-       early ONLY for group meditation — never for a waiting real
-       guest (the wait is the handover buffer). */
+    /* v0.1.42 (Trang, 2026-11-25): NO turning mid-draw — the performer
+       keeps facing the altar / board for the whole bow + draw, and
+       turns and leaves AT ONCE. The #64 A11 10 s wait beat is REMOVED
+       (DEMO_WAIT_MS deleted above): the fortune stays up on the board
+       ~120 s decoupled, so the audience still reads it while the next
+       performer walks in. The 'wait' log line is kept (waitS 0) so
+       the timing log keeps its shape. */
     plan.waitStart = Date.now();
-    {
-      const waitEnd = plan.waitStart + DEMO_WAIT_MS;
-      while (Date.now() < waitEnd) {
-        if (deepMeditation) break;
-        await new Promise((r) => setTimeout(r, 250));
-      }
-    }
     plan.waitEnd = Date.now();
-    demoLog('wait', plan, { waitS: Math.round((plan.waitEnd - plan.waitStart) / 1000), rotY: Math.round(actor.group.rotation.y * 1000) / 1000 });
+    demoLog('wait', plan, { waitS: 0, rotY: Math.round(actor.group.rotation.y * 1000) / 1000 });
     /* free the stage BEFORE walking back (the successor takes it).
        v0.1.37 (gate-race fix): clear ONLY what this turn still holds —
        the old unconditional clears could wipe the mat under a real
