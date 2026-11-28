@@ -1169,6 +1169,7 @@ function faceToward(actor, dx, dz, dur) {
    already, a harmless no-op). */
 async function walkPath(actor, points, endFace) {
   setClip(actor, 'walk');
+  actor._debugPath = points.slice(); /* v0.1.44 (#79): the overlay draws the active route */
   /* the last leg that actually moves (a trailing duplicate point is
      skipped by the dist check below, so the steering must land on the
      last MOVED leg, not merely the last listed point). */
@@ -1207,6 +1208,101 @@ async function walkPath(actor, points, endFace) {
     }
   }
   setClip(actor, 'idle');
+  actor._debugPath = null; /* v0.1.44 (#79): the walk is done — clear the overlay path */
+}
+/* v0.1.44 (#79 fault 1): ONE shared router. Every walk in the room
+   (seat -> stage, stage -> reading row, door / waiting point -> seat,
+   seat -> door) goes through aisleRoute. The corridor graph is:
+   - the centre axis x=0 (north-south, altar <-> door);
+   - the reader lane x=1.5 (southbound only, stage -> reading row —
+     1.5 m off the centre axis so a reader never walks head-on into
+     the next performer coming up the axis; the overlapping handover
+     Trang approved in v0.1.42 stays, but the two walkers no longer
+     share one line);
+   - the side aisles x=±6.0 (entry / exit, door <-> row gaps);
+   - the row gaps z=rowZ+1.15 (the 1.15 m lateral corridor BEHIND
+     each row — a walker on a gap is 1.15 m from the row behind and
+     1.25 m from the row ahead, so they never brush a seated body).
+   A route is always: (seat entry or stage point) -> nearest row gap
+   -> a north-south corridor -> destination row gap -> straight into
+   the seat. NO diagonal cuts across a row, NO dogleg through the
+   stage area. The plan's "2 cross-aisles" are the front-most row gap
+   (z=-4.25, behind row 1, in front of the altar) and the back row gap
+   (z=10.15, behind row 7) — a cross-aisle at z≈-6.6 is not needed
+   (seats are always entered from behind) and would pass 0.25 m from
+   the fortune anchor table.
+   routeAssert samples every leg every 0.25 m and logs + counts a
+   violation if any sample comes within 0.6 m of an occupied seat
+   (other than the actor's own seat and the destination seat) — the
+   event-time assert at the "path issued" decision moment. */
+const READER_LANE_X = 1.5;
+const ALTAR_PT = { x: 0, z: -17.6 }; /* temple / altar point (landmark; the v0.1.44r2 seat rule no longer uses distance to it) */
+let routeViolationCount = 0;
+function routeAssert(fx, fz, points, actor, destSeat) {
+  let px = fx, pz = fz;
+  for (const [tx, tz] of points) {
+    const dx = tx - px, dz = tz - pz;
+    const len = Math.hypot(dx, dz);
+    const steps = Math.max(1, Math.ceil(len / 0.25));
+    for (let i = 1; i <= steps; i++) {
+      const x = px + dx * i / steps, z = pz + dz * i / steps;
+      for (const s of seats) {
+        if (!s.actor || s.actor === actor) continue;
+        if (destSeat && s === destSeat) continue;
+        /* v0.1.45 (#79): the DEPARTURE seat is not an obstacle — the
+           walker starts ON it. doRaLay vacates the seat and the
+           advance refills it synchronously before the walk starts, so
+           the first step (0.23 m from the seat) would otherwise count
+           as walking through the replacement fake. That is a false
+           positive (proved by probe: actor = the guest, at = their
+           own seat G04, d = 0.23, first step of the step-back leg) —
+           the walker is LEAVING, not passing through. The seat at
+           the route origin (fx, fz) is therefore excluded; every
+           other occupied seat is still checked. */
+        if (Math.hypot(s.x - fx, s.z - fz) < 0.01) continue;
+        if (Math.hypot(x - s.x, z - s.z) < 0.6) {
+          routeViolationCount++;
+          queueLog('route-violation', { actor: actor ? actor.name : null, at: [Math.round(x * 100) / 100, Math.round(z * 100) / 100], seat: s.code, d: Math.round(Math.hypot(x - s.x, z - s.z) * 100) / 100 });
+          return;
+        }
+      }
+    }
+    px = tx; pz = tz;
+  }
+}
+function aisleRoute(fx, fz, tx, tz, mode, actor, destSeat) {
+  let pts = [];
+  if (mode === 'stage') {
+    /* from a seat (fx,fz): step back to the row gap, across the gap to
+       the centre axis, down the axis to the bow point. (The start is
+       the SEAT, not the entry — the step-back is the first leg, so
+       the walk never cuts diagonally across the row.) */
+    pts.push([fx, fz + 1.15], [0, fz + 1.15], [0, BOW_POINT.z + 1.05], [BOW_POINT.x, BOW_POINT.z]);
+  } else if (mode === 'reading') {
+    /* stage -> reading seat (or waiting point -> reading seat): reader
+       lane x=1.5 -> back row gap -> straight in. If already behind the
+       reading row (fz >= 10.15, e.g. a waiter at a WAITER_SPOT), go
+       laterally at the current z, then straight in — no detour back to
+       the lane. */
+    if (fz >= 10.15) {
+      if (Math.abs(fx - tx) > 0.01) pts.push([tx, fz]);
+      pts.push([tx, tz]);
+    } else {
+      if (Math.abs(fx - READER_LANE_X) > 0.01) pts.push([READER_LANE_X, fz]);
+      pts.push([READER_LANE_X, 10.15], [tx, 10.15], [tx, tz]);
+    }
+  } else if (mode === 'seat') {
+    /* door / waiting point -> queue seat: side aisle -> row gap -> straight in. */
+    const ax = tx >= 0 ? 6.0 : -6.0;
+    if (Math.abs(fx - ax) > 0.01) pts.push([ax, fz]);
+    pts.push([ax, tz + 1.15], [tx, tz + 1.15], [tx, tz]);
+  } else if (mode === 'door') {
+    /* queue seat -> door: row gap -> side aisle -> door. */
+    const ax = fx >= 0 ? 6.0 : -6.0;
+    pts.push([fx, fz + 1.15], [ax, fz + 1.15], [ax, 13.8], [0, 15.9]);
+  }
+  routeAssert(fx, fz, pts, actor, destSeat);
+  return pts;
 }
 function standUp(actor) {
   const ty = actor.tag.position.y;
@@ -1266,23 +1362,23 @@ function seatEntryPoints(seat) { return [seat.x, seat.z + 1.15]; }
    central carpet axis. */
 function aisleX(seat) { return seat.x >= 0 ? 6.0 : -6.0; }
 
-/* Walk an actor in from the door to a seat and sit them down. */
-async function walkInActor(actor, seat) {
-  actor.group.position.set(0, 0, 15.9);
+/* Walk an actor in from the door (or a waiting point) to a seat and sit
+   them down. `from` is [x, z] — the door [0, 15.9] by default, or a
+   WAITER_SPOT when the guest waited there.
+   v0.1.44 (#79 fault 1 + fault 2): the route goes through the shared
+   router (aisleRoute, mode 'seat' — side aisle -> row gap -> straight
+   in). The v0.1.43 MARCH-TURN at the seat is DELETED: the final leg
+   is straight-in (-z), so walkPath already faces the actor toward the
+   altar (π) before it — the actor arrives facing the altar and sits
+   immediately. A turn at the seat would need the walk clip at
+   velocity 0 (the march) or an idle turn that reads as standing-still
+   (ss=2 while the next performer bows at the stage) — neither is
+   needed once the arrival is straight-in. */
+async function walkInActor(actor, seat, from) {
+  const fx = from ? from[0] : 0, fz = from ? from[1] : 15.9;
+  actor.group.position.set(fx, 0, fz);
   actor.group.rotation.y = Math.PI;
-  /* v0.1.43 (bug 1, same mechanism as walkToReadingRow): NO endFace.
-     The old endFace=Math.PI steered the facing to the altar DURING
-     the last leg — but the actor arrives at that leg facing the
-     PREVIOUS leg's direction (the lateral (aisleX -> seat.x) leg,
-     facing +/-x), so the easing rotated them across the travel
-     direction for the first half of the leg: hunt82 caught real
-     guests crab-walking into their tail seats at 60-80 deg off
-     travel. Walk FORWARD to the seat (facing travel), then MARCH-turn
-     at the seat (walk clip, so it never reads as standing-still —
-     the same ss=2 hazard as the reading-row turn), then sit. */
-  await walkPath(actor, [[aisleX(seat), 13.8], [aisleX(seat), seat.z + 1.15], seatEntryPoints(seat), [seat.x, seat.z]]);
-  setClip(actor, 'walk');
-  await faceToward(actor, 0, -1, 0.4);
+  await walkPath(actor, aisleRoute(fx, fz, seat.x, seat.z, 'seat', actor, seat));
   actor.group.position.y = SEAT_REST_Y;
   await sitDown(actor);
 }
@@ -1315,48 +1411,40 @@ async function walkOutActor(actor) {
   }
   actor.group.position.y = 0;
   await standUp(actor);
-  await walkPath(actor, [seatEntryPoints(seat), [aisleX(seat), seat.z + 1.15], [aisleX(seat), 13.8], [0, 15.9]]);
+  await walkPath(actor, aisleRoute(seat.x, seat.z, 0, 15.9, 'door', actor, null)); /* v0.1.44 (#79 fault 1): shared router — row gap -> side aisle -> door */
   actor.dead = true;
   scene.remove(actor.group);
   /* only clear the seat if it is still theirs — never wipe a new occupant. */
   if (seat && seat.actor === actor) seat.actor = null;
   actors.delete(actor.name);
 }
-/* v0.1.38 (A9): the fake a real viewer replaces is the one at the BACK
-   of the queue (the tail, G22) — the viewer enters at the back and
-   advances with the queue. If the tail is empty, scan the chain from
-   the tail backward for the first yieldable fake. Reading-row seats
-   (row 7) are NEVER yielded — readers are outside the queue. Busy /
-   out-bowing / in-turn fakes are never yielded. */
-function backMostFakeSeat() {
-  for (let i = QUEUE_CHAIN.length - 1; i >= 0; i--) {
-    const s = queueSeat(QUEUE_CHAIN[i]);
-    if (!s || !s.actor || !s.actor.isFake || s.actor.busy) continue;
-    if (nguoiDangLay === s.actor.name) continue;
-    if (demoInvolvedNames.has(s.actor.name)) continue;
-    return s;
-  }
-  return null;
-}
-/* v0.1.43 (bug 4 — names jumping "randomly", lost queue order): the seat
-   a NEW real guest takes. The v0.1.39 near-head yield (G02 first) put
-   every guest right behind the head — and a real guest's name is PINNED
-   to their own body, so queueAdvanceNames had to SKIP their seat: the
-   fake behind the guest jumped TWO seats to the head (three with two
-   guests, ...), which is exactly the "random" jump Trang reported on
-   video. A pinned guest mid-chain makes a strict one-step FIFO advance
-   impossible, so guests now yield the TAIL-most fake instead (G22
-   first, scanning back along the chain) — the same place a new fake
-   name appears. The guest sits at the very tail and performs on demand
-   from their OWN seat (doRaLay walks from wherever they sit; the tail
-   is row 1, so the walk to the stage is ~8 m, well inside the 150 s
-   listener timeout). The queue ahead of them rotates strictly FIFO,
-   one seat per advance, and no fake ever jumps over a guest.
-   (The v0.1.39 objection — a tail guest needing ~8 min to reach the
-   head — no longer applies: since v0.1.41 bodies never move, a guest
-   is NEVER promoted to G01; they perform from their own seat, so the
-   seat's distance from the head only sets the walk length, not a wait.)
-   Eligibility is the same as backMostFakeSeat. */
+/* v0.1.44r2 (#79 fault 3 — Anita's 3-tier camera-visibility policy,
+   Claude comment 7235597691 + updated plan file): the seat a NEW real
+   guest takes. Priority:
+   (a) the FIRST EMPTY seat in QUEUE_CHAIN order (scan from the head
+   — tryBestSeat) — sit immediately, no yielding, no waiting. This is
+   the end of the queue, right after the last seated person: a new
+   guest never cuts in and never waits. The chain is ordered by camera
+   visibility (inner column first, outer/gold-rim last), so the first
+   empty seat is also the clearest seat still free.
+   (b) if the room is full, yield the fake at the END of the chain
+   (least visible, G39 — scan QUEUE_CHAIN from the tail) — the
+   reverse of the v0.1.44 round-1 nearest-altar scan (headFakeSeat
+   and nearestEmptySeat are DELETED).
+   (c) only when truly stuck (no empty seat AND no yieldable fake),
+   wait idle at WAITER_SPOTS (doAddPhatTu).
+   NOTE: the plan file's fault-3 "Kiểm chứng" paragraph still says
+   "seat == argmin distance to altar" — STALE, superseded by the
+   3-tier policy section + Claude's comment 8 (see KODA_GHI_CHU §4).
+   #65 laws still hold: max 1 standing, finishers go straight to
+   row 7, never back to a seat. A pinned guest mid-chain is fine:
+   queueAdvanceNames relabels only the fake bodies, so a fake behind
+   a guest advances to the next FAKE seat (the guest's seat is
+   skipped, never jumped over) — the v0.1.39 jump is gone because
+   the cascade skips only PINNED / DEAD / DYING bodies (v0.1.43).
+   Eligibility: a fake is yieldable if it is not busy, not holding
+   the mat, and not in a demo turn. Reading-row seats (row 7) are
+   NEVER yielded — readers are outside the queue. */
 function tailFakeSeat() {
   for (let i = QUEUE_CHAIN.length - 1; i >= 0; i--) {
     const s = queueSeat(QUEUE_CHAIN[i]);
@@ -1367,26 +1455,155 @@ function tailFakeSeat() {
   }
   return null;
 }
-/* Spare fake names for re-seeding a seat that never held a fake (a real
-   viewer who sat in a free seat). The yielded fake's own name is preferred. */
-const SPARE_FAKE_NAMES = ['Diệu Tâm', 'Thiện Đức', 'Phúc An', 'Tuệ An', 'Quang Tâm', 'An Hòa', 'Thiện Minh', 'Diệu An', 'Phúc Tâm', 'Tuệ Đức', 'Quang An', 'Thiện An'];
-let spareFakeIdx = 0;
-function nextSpareFakeName() {
-  for (let k = 0; k < SPARE_FAKE_NAMES.length; k++) {
-    const n = SPARE_FAKE_NAMES[spareFakeIdx % SPARE_FAKE_NAMES.length];
-    spareFakeIdx++;
-    if (!actors.has(n)) return n;
+function firstEmptySeat() {
+  for (let i = 0; i < QUEUE_CHAIN.length; i++) {
+    const s = queueSeat(QUEUE_CHAIN[i]);
+    if (s && !s.actor) return { seat: s, idx: i };
   }
   return null;
 }
+/* tryBestSeat: { seat, yieldName, idx } — the FIRST EMPTY seat in
+   QUEUE_CHAIN order (yieldName null), or the seat of the fake at the
+   END of the chain (yieldName = that fake's name), or null if neither
+   exists. The seat is NOT claimed here (the caller claims it
+   atomically when it sits / yields). Logs the seat assert: the chosen
+   seat is the first empty in chain order, or the tail fake. */
+function tryBestSeat() {
+  const empty = firstEmptySeat();
+  if (empty) {
+    queueLog('seat-choice', { mode: 'empty-first-in-chain', seat: empty.seat.code, idx: empty.idx });
+    return { seat: empty.seat, yieldName: null, idx: empty.idx };
+  }
+  const f = tailFakeSeat();
+  if (f) {
+    queueLog('seat-choice', { mode: 'yield-tail', seat: f.code, name: f.actor.name, idx: QUEUE_CHAIN.indexOf(f.code) });
+    return { seat: f, yieldName: f.actor.name, idx: QUEUE_CHAIN.indexOf(f.code) };
+  }
+  return null;
+}
+/* Spare fake names — v0.1.44 (#79 fault 4): used ONLY at boot seeding
+   (the 12 outer-ring chain seats are seeded with these; 'Phúc An' is
+   already seated at G34, so it is skipped there). NEVER drawn
+   mid-session — nextSpareFakeName is DELETED (it was the leak: every
+   advance pumped a new spare name into the tail). Mid-session names
+   come only from the return FIFO (takeReturnName) or the yielded name
+   a seat remembers (seat.yieldedName). */
+const SPARE_FAKE_NAMES = ['Diệu Tâm', 'Thiện Đức', 'Phúc An', 'Tuệ An', 'Quang Tâm', 'An Hòa', 'Thiện Minh', 'Diệu An', 'Phúc Tâm', 'Tuệ Đức', 'Quang An', 'Thiện An'];
+/* ---------- v0.1.46 (#79 conversion, Anita's DESIGN RULING, comment
+   7238183934 + Trang's front-seat promotion rule, 2026-11-28
+   21:54-21:56): a real guest takes over a front-left fake body. ---------- */
+/* Convertible: a seated fake on a chain seat, idle, not holding the
+   mat, not in a demo turn, not the ambient-cycle actor. Same
+   eligibility as tailFakeSeat. */
+function convertEligible(seat) {
+  const a = seat && seat.actor;
+  if (!a || !a.isFake || a.busy || !a.seated || a.dead || a.dying) return false;
+  if (a.reading) return false;
+  if (nguoiDangLay === a.name) return false;
+  if (demoInvolvedNames.has(a.name)) return false;
+  if (ambientActorName === a.name) return false;
+  return true;
+}
+/* v0.1.46 (Trang's front-seat promotion rule, 2026-11-28 21:54-21:56):
+   a joining guest takes the FRONT-MOST free left-wing seat at that
+   instant — LEFT_WING_ORDER INCLUDING G01 (her "G02" = the next
+   QUEUE_CHAIN seat after G01 = code G04; her positions are queue
+   positions, not code numbers). NEVER displace the person who is
+   about to go up: while the demo is live, the head seat's occupant
+   IS the next performer (demoHeadPerformerSeat), so that seat is
+   skipped and the guest takes the next free seat instead — then
+   advances into the head seat with the promotion flow when the
+   front person goes up (queueAdvanceNames). When the demo is
+   paused (demooff / thienNhom), nobody is about to go up, so the
+   head seat is free and the guest takes G01 directly. */
+function demoNextPerformerSeat() {
+  if (DEMO_OFF || deepMeditation) return null;
+  return demoHeadPerformerSeat();
+}
+function convertCandidate() {
+  const next = demoNextPerformerSeat();
+  for (const code of LEFT_WING_ORDER) {
+    const s = queueSeat(code);
+    if (s && next === s) continue; /* about to go up — never displace */
+    if (s && convertEligible(s)) return s;
+  }
+  return null;
+}
+/* Real guests currently present (converted bodies included — a
+   converted body has isFake=false, exactly like a guest's own body). */
+function realGuestCount() {
+  let n = 0;
+  actors.forEach((a) => { if (!a.isFake && !a.dead) n++; });
+  return n;
+}
+/* Convert a front-left fake body into the joining real guest.
+   Scan + claim happen synchronously (no await between finding the
+   candidate and renaming it), so two joins can never claim the same
+   body. Steps: (1) candidate = first convertible front-left body;
+   (2) wouldBe = the seat the guest would otherwise have taken
+   (first empty in chain order, else the tail fake's seat, else
+   null — computed inline, NOT via tryBestSeat, so the 'seat-choice'
+   log is not polluted with a seat the guest never took);
+   (3) the guest's name goes onto the candidate body (renameActor +
+   isFake flips to false = PINNED: its name never enters the ring
+   FIFO, the demo never puppets it; queueAdvanceNames moves it
+   FORWARD with the promotion flow (v0.1.46 — the guest rides the
+   cascade to the head seat when the person ahead goes up));
+   (4) the displaced fake name moves to the would-be seat — empty
+   seat: fade a new fake body in with it; yield-tail seat: relabel
+   that body with it and return THAT body's old name to the FIFO;
+   no would-be seat (or would-be IS the candidate): the displaced
+   name goes to the FIFO. The ring stays closed: 48 names, no
+   duplicates, no outside names.
+   `waiter` (optional): the guest's waiting body at a WAITER_SPOT
+   (same name in the actors map) — dropped from the map FIRST so the
+   rename can claim the name; the caller fades the waiter body out
+   afterwards (it must NOT actors.delete it — the name now belongs
+   to the converted body). Returns null when no candidate. */
+async function convertSeatForGuest(name, waiter) {
+  const cand = convertCandidate();
+  if (!cand) return null;
+  const empty = firstEmptySeat();
+  let wouldBe = null;
+  if (empty) wouldBe = { seat: empty.seat, yieldName: null, idx: empty.idx };
+  else {
+    const f = tailFakeSeat();
+    if (f) wouldBe = { seat: f, yieldName: f.actor.name, idx: QUEUE_CHAIN.indexOf(f.code) };
+  }
+  const displaced = cand.actor.name;
+  const body = cand.actor;
+  if (waiter && actors.get(name) === waiter) actors.delete(name);
+  renameActor(body, name);
+  body.isFake = false;
+  body.converted = { from: displaced, seat: cand.code };
+  conversions.set(name, { seat: cand.code, displaced, wouldBe: wouldBe ? wouldBe.seat.code : null });
+  queueLog('convert', { guest: name, seat: cand.code, displaced, wouldBe: wouldBe ? wouldBe.seat.code : null, mode: !wouldBe ? 'swap-fifo' : (wouldBe.seat === cand ? 'swap-fifo-same' : (wouldBe.yieldName ? 'swap-tail' : 'swap-empty')) });
+  if (wouldBe && wouldBe.seat !== cand) {
+    if (!wouldBe.seat.actor) {
+      await fadeInSeatedFake(displaced, wouldBe.seat);
+    } else if (wouldBe.yieldName) {
+      const oldName = wouldBe.seat.actor.name;
+      renameActor(wouldBe.seat.actor, displaced);
+      returnFakeName(oldName);
+    } else {
+      returnFakeName(displaced);
+    }
+  } else {
+    returnFakeName(displaced);
+  }
+  return { seat: cand, displaced, wouldBe };
+}
 /* v0.1.16: seat a fake back into a seat a real viewer just left, so the
    room always looks full. Fire-and-forget: the caller has already returned
-   by the time the fake walks in (the viewer has cleared the aisle first). */
+   by the time the fake walks in (the viewer has cleared the aisle first).
+   v0.1.44 (#79 fault 4): the seat gets back the EXACT name it yielded
+   (seat.yieldedName, preferred) or the oldest returned ring name —
+   the nextSpareFakeName branch is REMOVED so no spare name leaks in. */
 async function reseedFake(seat) {
   if (seat.actor) return; /* someone sat down meanwhile */
   if (READING_ROW_SET.has(seat.code)) return; /* v0.1.38: the reading row stays empty — a reader who leaves is not re-seeded */
-  const name = seat.yieldedName && !actors.has(seat.yieldedName) ? seat.yieldedName : nextSpareFakeName();
-  if (!name) return;
+  const name = seat.yieldedName && !actors.has(seat.yieldedName) ? seat.yieldedName : takeReturnName();
+  if (!name) return; /* FIFO empty — the pump refills when a name returns */
   const actor = makeActor(name, seat, true);
   seat.actor = actor; actor.busy = true; actors.set(name, actor);
   await walkInActor(actor, seat);
@@ -1396,80 +1613,57 @@ async function doAddPhatTu(name) {
   name = String(name || '').trim();
   if (!name) return { ok: false, loi: 'thieu ten' };
   if (actors.has(name)) return { ok: false, loi: 'da co trong phong', ghe: actors.get(name).seat.code };
-  /* v0.1.16: a real viewer FIRST yields a fake — the fake fades out
-     seated and the viewer walks in and sits in that exact seat, so
-     real and fake stay interleaved and the room always looks full.
-     v0.1.43 (bug 4): the yielded fake is the TAIL-most one (G22
-     first — tailFakeSeat), NOT the nearest the head. The v0.1.39
-     near-head seat (G02/G03/G06) is SUPERSEDED: a real guest's name
-     is pinned to their body, so the name-advance had to skip their
-     seat and the fake behind them jumped two seats to the head (three
-     with two guests) — the "random" name jumps Trang reported. A
-     pinned guest mid-chain makes a strict one-step FIFO advance
-     impossible; at the tail the guest blocks nobody and performs on
-     demand from their own seat (raLay walks from wherever they sit).
-     Only when no fake is left to yield does the viewer take the
-     lowest free seat.
-     v0.1.39 (R2 fix): a real guest MUST sit on a QUEUE_CHAIN seat. The
-     pump only promotes along the chain, so a guest placed on an off-chain
-     seat (the old seats.find fallback picked G09) can never reach G01 —
-     they strand there until the 120 s promote-timeout and resolve at
-     ~178 s, far past the 65 s listener timeout. All fakes are typically
-     just busy mid-glide during a whole-chain shift, so WAIT for a queue
-     seat to free up (poll 500 ms, up to ~45 s, inside the 60 s join
-     timeout) instead of taking an off-chain seat. If none frees up,
-     fail the join ('het ghe') rather than strand the guest. */
-  /* v0.1.43 (bug 4): a new guest takes the TAIL-most chain seat
-     (tailFakeSeat), NOT a near-head seat — see tailFakeSeat. */
-  const tryTailSeat = () => {
-    const s = tailFakeSeat();
-    if (s) return { seat: s, yieldName: s.actor.name };
-    for (let i = QUEUE_CHAIN.length - 1; i >= 0; i--) {
-      const t = queueSeat(QUEUE_CHAIN[i]);
-      if (t && !t.actor) return { seat: t, yieldName: null };
-    }
-    return null;
-  };
-  let got = tryTailSeat();
-  if (!got) {
+  /* v0.1.46 (#79 conversion, Anita's ruling comment 7238183934 +
+     Trang's front-seat promotion rule 2026-11-28): a real guest
+     FIRST converts a front-left fake body (convertSeatForGuest —
+     LEFT_WING_ORDER, front-most free, never displacing the next
+     performer). Only if no front-left body is convertible do they
+     wait (idle at a WAITER_SPOT, polling for a freed front-left
+     seat — ruling point 6: queue for the next freed front-left
+     seat, NEVER spill into the right wing). The v0.1.44 own-body
+     path (tryBestSeat walk-in / yield-tail) is GONE for real
+     guests: a guest never again sits in their own body at the tail. */
+  let converted = await convertSeatForGuest(name);
+  let waiterSpot = null, waiter = null;
+  if (!converted) {
+    /* No convertible front-left body now — become a visible idle
+       waiter and poll for one (bounded 45 s, inside the 90 s join
+       timeout). If none frees, fade out and fail the join
+       ('het ghe') rather than seating the guest at the tail or in
+       the right wing. */
+    waiterSpot = claimWaiterSpot() || [0, 10.15];
+    waiter = makeActor(name, null, false);
+    waiter.busy = true; actors.set(name, waiter);
+    waiter.group.position.set(waiterSpot[0], 0, waiterSpot[1]);
+    waiter.group.rotation.y = Math.PI;
+    setClip(waiter, 'idle');
+    queueLog('join-wait', { name, spot: waiterSpot, waitFor: 'convert' });
     const deadline = Date.now() + 45000;
     while (Date.now() < deadline) {
       await new Promise(r => setTimeout(r, 500));
-      got = tryTailSeat();
-      if (got) break;
+      converted = await convertSeatForGuest(name, waiter);
+      if (converted) break;
     }
+    if (!converted) {
+      /* Truly stuck — fade the waiter out (walking in place, never
+         idle, per the v0.1.40 fade convention) and fail the join. */
+      setClip(waiter, 'walk');
+      await fadeActor(waiter, 1, 0, DEMO_FADE_MS);
+      waiter.dead = true; scene.remove(waiter.group); actors.delete(waiter.name);
+      if (waiterSpot) releaseWaiterSpot(waiterSpot);
+      return { ok: false, loi: 'het ghe' };
+    }
+    /* A front-left body freed while we waited: the name is already
+       on the converted front body (convertSeatForGuest dropped the
+       waiter from the name map first). Fade the waiter body out
+       discreetly — do NOT actors.delete it (the name now belongs to
+       the converted body). */
+    setClip(waiter, 'walk');
+    await fadeActor(waiter, 1, 0, DEMO_FADE_MS);
+    waiter.dead = true; scene.remove(waiter.group);
+    if (waiterSpot) releaseWaiterSpot(waiterSpot);
   }
-  if (!got) return { ok: false, loi: 'het ghe' };
-  const seat = got.seat;
-  let yieldedName = got.yieldName;
-  if (yieldedName) {
-    seat.yieldedName = yieldedName;
-    /* v0.1.40 (handover leak): the yielded fake must NOT stand up —
-       walkOutActor stands them up (0.9 s, idle clip) with no check on
-       the stage, and the hunt caught the fake rising at G02/G03 while
-       the performer bowed / waited at the stage (ss=2). The fake
-       fades out while SEATED (meditate clip) instead — the same
-       discreet exit readers already use — so they never read as
-       standing-still, and the join is faster (no 8 s walk-out). */
-    const yielded = seat.actor;
-    yielded.busy = true;
-    /* v0.1.43 (bug 4): mark the yielding body DYING — queueAdvanceNames
-       relabels living busy bodies now (a reseed walk-in must advance
-       one step like everyone else), but this body is about to be
-       deleted with its seat taken by the guest; relabelling it would
-       lose the name it carries when the body is removed. */
-    yielded.dying = true;
-    await fadeActor(yielded, 1, 0, DEMO_FADE_MS);
-    yielded.dead = true;
-    scene.remove(yielded.group);
-    if (seat.actor === yielded) seat.actor = null;
-    actors.delete(yielded.name);
-  }
-  const actor = makeActor(name, seat, false);
-  seat.actor = actor; actor.busy = true; actors.set(name, actor);
-  await walkInActor(actor, seat);
-  actor.busy = false;
-  return { ok: true, ghe: seat.code, thay: yieldedName };
+  return { ok: true, ghe: converted.seat.code, convert: true, thay: converted.displaced };
 }
 async function doRemovePhatTu(name) {
   const actor = actors.get(String(name || '').trim());
@@ -1483,14 +1677,27 @@ async function doRemovePhatTu(name) {
   /* v0.1.16: when a REAL viewer leaves, a fake returns to that seat
      (the fake who yielded it, or the next spare name). A fake leaving on
      its own is not re-seeded. */
-  if (!wasFake) reseedFake(seat);
-  return { ok: true, ghe: seat.code };
+  if (!wasFake) {
+    conversions.delete(actor.name);
+    /* v0.1.45 (#79 point 6): when the LAST real guest leaves, restore
+       the canonical name order (healBack) instead of reseeding this
+       seat with a FIFO name — healBack refills it with its canonical
+       name. While other real guests remain, reseed normally. */
+    if (realGuestCount() === 0) healBack();
+    else if (seat) reseedFake(seat);
+  }
+  /* v0.1.44 (#79 fault 4): a fake who leaves returns their name to the
+     ring FIFO (a real guest's pinned name never enters the ring). */
+  else returnFakeName(actor.name);
+  return { ok: true, ghe: seat ? seat.code : null };
 }
 /* v0.1.38 (A5/A6 + Trang's reading-row decision): NOBODY returns to a
    seat after performing any more — the old returnToSeat is removed.
    After the bow / draw, the performer walks to the READING ROW (row 7)
-   to sit and read for ~2 min, then fades out (walkToReadingRow). If
-   they want another turn they re-queue as a new arrival. */
+   to sit and read for the remainder of their 2-min TOTAL turn
+   (clock from the start of the bow, v0.1.44r2), then fades out
+   (walkToReadingRow). If they want another turn they re-queue as a
+   new arrival. */
 /* raLay: stand, walk the central axis to the bow point, bow 3 times
    with the real bow clip, stand again and WAIT at the bow point. */
 async function doRaLay(name) {
@@ -1542,8 +1749,9 @@ async function doRaLay(name) {
      a new body into this seat carrying the front name. */
   seat.actor = null; actor.seat = null;
   queueAdvanceNames(seat).catch(() => {});
-  await walkPath(actor, [seatEntryPoints(seat), [0, seat.z + 1.15], [0, BOW_POINT.z + 1.05], [BOW_POINT.x, BOW_POINT.z]]);
+  await walkPath(actor, aisleRoute(seat.x, seat.z, BOW_POINT.x, BOW_POINT.z, 'stage', actor, null)); /* v0.1.44 (#79 fault 1): shared router — row gap + centre axis, no diagonal */
   await faceToward(actor, 0, -1, 0.4);
+  actor.bowStart = Date.now(); /* v0.1.44r2 (#79): 2-min TOTAL-turn clock starts at the START OF THE BOW (Anita via Claude comment 7235626551) — the first bow clip starts here; the walk to the bow point is before it */
   /* v0.1.31: three real bows — the bow clip (down and up) three times.
      No kneel squash, no body tilt. */
   for (let i = 0; i < 3; i++) await playBow(actor);
@@ -1554,20 +1762,22 @@ async function doRaLay(name) {
 /* veCho (v0.1.38, A6 + reading row): the waiting devotee does NOT
    return to a seat. Free the stage NOW (the successor steps in while
    the guest walks to the reading row), then walk to row 7, sit and
-   read for ~2 min, then fade out. */
+   read for the remainder of their 2-min TOTAL turn (clock from the
+   start of the bow, v0.1.44r2), then fade out. */
 async function doVeCho(name) {
   const actor = actors.get(String(name || '').trim());
   if (!actor) return { ok: false, loi: 'khong tim thay' };
   if (nguoiDangLay !== actor.name || actor.out !== 'dang cho') return { ok: false, loi: 'khong dang o ngoai' };
   actor.busy = true;
   nguoiDangLay = null;
-  if (!(await walkToReadingRow(actor, null))) {
+  if (!(await walkToReadingRow(actor, { bowStart: actor.bowStart }))) {
     /* v0.1.40: fade walking in place (never idle) and release the
        gate only after the fade — same leak as the demo readRow-full
        path (gate released before the fade + idle fade = ss=2). */
     setClip(actor, 'walk');
     await fadeActor(actor, 1, 0, DEMO_FADE_MS);
     actor.dead = true; scene.remove(actor.group); actors.delete(actor.name);
+    if (actor.isFake) returnFakeName(actor.name); /* v0.1.44 (#79 fault 4): a fake who fades out returns their name to the ring */
     demoNextStepOutAt = Date.now();
   }
   actor.out = null; actor.busy = false;
@@ -1610,18 +1820,20 @@ async function doXinXam(name) {
   drawStick.visible = false; drawStick.rotation.z = 0;
   /* v0.1.38 (A6 + reading row): stand up, free the stage NOW (the
      successor steps in while the guest walks), then walk to the
-     reading row (row 7) to sit and read the fortune for ~2 min from
-     the draw, then fade out. Total ~40 s — inside the #61 listener's
+     reading row (row 7) to sit and read the fortune for the remainder
+     of their 2-min TOTAL turn (clock from the start of the bow,
+     v0.1.44r2), then fade out. Total ~40 s — inside the #61 listener's
      65 s timeout. */
   await standFromSit(actor);
   nguoiDangLay = null;
-  if (!(await walkToReadingRow(actor, { drawEnd: drawAt }))) {
+  if (!(await walkToReadingRow(actor, { drawEnd: drawAt, bowStart: actor.bowStart }))) {
     /* v0.1.40: fade walking in place (never idle) and release the
        gate only after the fade — same leak as the demo readRow-full
        path (gate released before the fade + idle fade = ss=2). */
     setClip(actor, 'walk');
     await fadeActor(actor, 1, 0, DEMO_FADE_MS);
     actor.dead = true; scene.remove(actor.group); actors.delete(actor.name);
+    if (actor.isFake) returnFakeName(actor.name); /* v0.1.44 (#79 fault 4): a fake who fades out returns their name to the ring */
     demoNextStepOutAt = Date.now();
   }
   actor.out = null; actor.busy = false;
@@ -1875,13 +2087,13 @@ function doTrangThai() {
      figure sliding sideways) — NO body ever slides anywhere now.
    - REAL GUESTS: the v0.1.37 name-swap is REMOVED (with one person
      standing there are no in-flight demo performers to swap onto).
-     A real guest waits SEATED on a tail seat (G22, then back along
-     the chain — v0.1.43 bug 4: a pinned guest mid-chain broke the
-     one-step FIFO advance) until settled, then stands from their OWN
-     seat when the stage is free, for the full real 3-bow sequence +
-     xinXam, then to the reading row like everyone else. Real guests
-     queue FIFO for the stage (stageLock). A guest who is not yet in
-     row 1 never walks from a far row to the stage.
+     A real guest waits SEATED on their own chain seat (v0.1.44r2 #79:
+     the first empty chain seat, or the tail fake yielded)
+     until settled, then stands from their OWN seat when the stage
+     is free, for the full real 3-bow sequence + xinXam, then to the
+     reading row like everyone else. Real guests queue FIFO for the
+     stage (stageLock). A guest who is not yet in row 1 never walks
+     from a far row to the stage.
    - AMBIENT: a cycle starts ONLY when no demo turn is in flight, no
      real guest is performing or waiting, and nobody is standing-still
      — and a demo turn never starts while an ambient cycle is
@@ -1894,7 +2106,8 @@ function doTrangThai() {
      G40, G41, G42 — left bank inner->outer, then right bank
      inner->outer; the first reader takes seat 1, the next sits
      beside them, and so on). Each reader's clock is their OWN
-     (until = their draw + 120 s). When a reader's 2 min are up and
+     (until = their bow start + 120 s — the 2-min TOTAL-turn clock,
+     v0.1.44r2). When a reader's 2 min are up and
      they fade out, the readers behind them STAY PUT (v0.1.43: the
      shift-up glide is removed — it read as a figure sliding
      sideways); the next reader takes the first free seat and keeps
@@ -1992,16 +2205,15 @@ function demoLog(kind, plan, extra) {
   if (demoLogLines.length > 500) demoLogLines.splice(0, demoLogLines.length - 500);
   try { console.log('[demo39] ' + kind + (plan ? ' #' + plan.seq + ' ' + plan.seat.code + ' ' + plan.actor.name : '') + (extra ? ' ' + JSON.stringify(extra) : '')); } catch (e) {}
 }
-/* Demo walk route, seat -> bow point. Rows 1-2 (z <= -3.0) take the
-   direct diagonal to the axis approach point: it stays in front of
-   the front row (no cushion in the way) and clears the fortune
-   anchor table by ~0.5 m. Rows 3-7 take the proven doRaLay route
-   (row-gap crossing + centre axis) — a diagonal there would cut
-   across seated rows. Walk speed stays 1.0 m/s; the rhythm is met
-   by leaving earlier, never by walking faster. */
+/* Demo walk route, seat -> bow point. v0.1.44 (#79 fault 1): the rows
+   1-2 diagonal is DELETED — the diagonal from a row-2 middle seat
+   (e.g. G05 (-5,-3.0)) to (0,-8.55) passes ~0.16 m from the row-1
+   inner seat (-3,-5.4). Every row now takes the same shared route
+   (row gap + centre axis) through aisleRoute. Walk speed stays
+   1.0 m/s; the rhythm is met by leaving earlier, never by walking
+   faster. */
 function demoRoutePoints(seat) {
-  if (seat.z <= -3.0) return [[0, BOW_POINT.z + 1.05], [BOW_POINT.x, BOW_POINT.z]];
-  return [[seat.x, seat.z + 1.15], [0, seat.z + 1.15], [0, BOW_POINT.z + 1.05], [BOW_POINT.x, BOW_POINT.z]];
+  return aisleRoute(seat.x, seat.z, BOW_POINT.x, BOW_POINT.z, 'stage', seat.actor, null);
 }
 function demoPathDist(seat) {
   const pts = demoRoutePoints(seat);
@@ -2065,7 +2277,8 @@ function demoEligibleActor(seat) {
    by a discreet fade-in carrying the front name, and every BODY stays
    seated exactly where it is. The #65 seat-shifting mechanic is
    CANCELLED as of this ticket — do not keep both. New guests enter
-   at the BACK of the queue (the tail = G22). The performer ALWAYS
+   at the BACK of the queue (the tail = G39, the last chain seat,
+   least visible on camera). The performer ALWAYS
    starts from the head seat, so the walk to the stage is always the
    same short trip (~5.4 m); nobody ever walks from a far row to the
    stage — the messy long walks are gone by design. This SUPERSEDES
@@ -2075,18 +2288,43 @@ function demoEligibleActor(seat) {
    OWN FIFO (Trang 2026-11-22 12:43); v0.1.43: readers stay put when
    a reader ahead fades out — the seated glide is deleted (Trang
    2026-11-26: it read as a figure sliding sideways).
-   QUEUE_CHAIN is the advance order, head first: a single serpentine
-   chain over the 24 occupied seats (rows 1-6, both banks) — left bank
-   front->back on the inner column, across the back aisle (the ONE
-   6.0 m crossing, G16 -3,6.6 -> G37 3,6.6, once per full cycle), then
-   right bank back->front. Row 7 (z=9.0) is NOT in the chain — it is
-   the READING ROW (Trang's decision, see below), empty by default.
+   QUEUE_CHAIN is the advance order, head first — v0.1.44r2 (#79,
+   Anita's 3-tier camera-visibility policy via Claude comment
+   7235597691 + updated plan file): the chain is ordered by VISIBILITY
+   on the live camera, NOT by distance to the altar and NOT serpentine:
+   inner column (x=3, inside the 9x16 live frame) left bank top->down
+   then right bank top->down, then middle column (x=5) the same, then
+   outer column (x=7, gold-rimmed, hidden) the same. A new guest takes
+   the FIRST EMPTY seat in this order (the end of the queue, right
+   after the last seated person — never cutting in); when the room is
+   full, the fake at the END of the chain (least visible, G39) yields.
+   The old serpentine order and the nearest-altar rule are SUPERSEDED
+   (the plan file's fault-3 "Kiểm chứng" paragraph still says
+   "argmin distance to altar" — STALE, see KODA_GHI_CHU §4).
+   Row 7 (z=9.0) is NOT
+   in the chain — it is the READING ROW (Trang's decision, see below),
+   empty by default.
    The queue PUMP (queuePump, every demoTick) only refills an empty
    chain seat by discreet fade-in; the advance itself happens in
    queueAdvanceNames when a performer vacates their seat. */
-const QUEUE_CHAIN = ['G01','G02','G03','G06','G05','G04','G07','G08','G11','G10','G13','G16','G37','G34','G31','G32','G29','G28','G25','G26','G27','G24','G23','G22'];
+const QUEUE_CHAIN = ['G01','G04','G07','G10','G13','G16','G22','G25','G28','G31','G34','G37','G02','G05','G08','G11','G14','G17','G23','G26','G29','G32','G35','G38','G03','G06','G09','G12','G15','G18','G24','G27','G30','G33','G36','G39'];
 const QUEUE_HEAD_CODE = 'G01';
-const QUEUE_TAIL_CODE = 'G22';
+const QUEUE_TAIL_CODE = 'G39';
+/* v0.1.46 (#79 — Trang's front-seat promotion rule, 2026-11-28
+   21:54-21:56, superseding v0.1.45's static order): REAL-GUEST SEAT
+   CONVERSION, LEFT WING ONLY. When a real guest joins they take over
+   a fake body seated in the FRONT rows of the LEFT wing (the G01 /
+   Minh Ân side, camera-left) instead of walking in with their own
+   body to the tail. Conversion order = the front seats in QUEUE_CHAIN
+   visibility order, INCLUDING the head seat G01: the guest takes the
+   front-most free seat at join time (G01 if free, else the next in
+   line). The RIGHT wing NEVER converts (100% demo; phase 2 only on
+   Anita's later word, comment 7238187070). The "about to go up"
+   guard lives in convertCandidate (demoNextPerformerSeat): while
+   the demo is live the next performer is never displaced — the
+   guest takes the next seat and advances into the head seat with
+   the promotion flow when the front person goes up. */
+const LEFT_WING_ORDER = ['G01','G04','G07','G10','G13','G16','G02','G05','G08','G11','G14','G17','G03','G06','G09','G12','G15','G18'];
 /* v0.1.38 (Trang, 2026-11-21 22:27): READING ROW — row 7 (z=9.0, the
    farthest row, nearest the outer edge of the camera frame), EMPTY BY
    DEFAULT and reserved for readers. After drawing, a performer goes
@@ -2098,7 +2336,8 @@ const QUEUE_TAIL_CODE = 'G22';
    queue. Fill order: left bank inner->outer, then right bank
    inner->outer (G19, G20, G21, G40, G41, G42) — the first reader
    takes seat 1, the next sits beside them, and so on. Each reader's
-   clock is their OWN (until = their draw + 120 s). When a reader's
+   clock is their OWN (until = their bow start + 120 s — the 2-min
+   TOTAL-turn clock, v0.1.44r2). When a reader's
    2 min are up and they fade out, the readers behind them STAY PUT
    (v0.1.43: the shift-up glide is removed — it read as a figure
    sliding sideways); the next reader takes the first free seat.
@@ -2111,7 +2350,7 @@ const QUEUE_TAIL_CODE = 'G22';
    lifetime is tied to the board hold, not the avatar). */
 const READING_ROW_CODES = ['G19','G20','G21','G40','G41','G42'];
 const READING_ROW_SET = new Set(READING_ROW_CODES);
-const READ_SIT_MS = 120000;            /* reading time = the fortune's 2-min hold */
+const READ_SIT_MS = 120000;            /* v0.1.44r2 (#79): 2-min TOTAL-TURN clock — a reader fades at bowStart + 120 s (bow + draw + read). The fortune BOARD hold (FORTUNE_HOLD_MS) is still 120 s from the draw, decoupled. */
 let queueShiftCount = 0;               /* v0.1.41: KEPT at 0 — the seat-shift queue (queueShift) was REMOVED by #75 ITEM B; the field stays in demoState() for compatibility. */
 let queueShiftsInFlight = 0;           /* v0.1.41: KEPT at 0 (same reason). */
 let queueNameAdvanceCount = 0;         /* v0.1.41 (#75 ITEM B): name advances started (the queue now advances by NAME, not by sliding bodies). */
@@ -2230,6 +2469,13 @@ function demoStageClearForRise() {
   if (a.seated) return true; /* arrived + sat down in the reading row */
   /* walking away AND clear of the stage area (1.5 m from the bow point) */
   if (a.curClip === 'walk' && a.group.position.distanceTo(BOW_POINT) > 1.5) return true;
+  /* v0.1.44 (#79 fault 2): an IDLE WAITER behind the reading row
+     (z > 9.5, >1.5 m from the bow point) is clear of the stage — the
+     gate's purpose is stage clearance, and the waiter is ~20 m from
+     it. Without this branch, an idle waiter would block the next rise
+     (the gate returned false while the last stage actor was idle),
+     stalling the demo until the waiter's 30 s bound expired. */
+  if (a.curClip === 'idle' && a.group.position.z > 9.5 && a.group.position.distanceTo(BOW_POINT) > 1.5) return true;
   return false; /* still turning / standing at the stage */
 }
 /* The queue PUMP — runs every demoTick (1 s).
@@ -2240,29 +2486,234 @@ function demoStageClearForRise() {
    (the tail is the usual case — a guest join / leave can also leave
    a gap; any empty seat is refilled the same way). The old shift
    loop + queueShift are REMOVED (Anita cancelled that mechanic). */
+/* v0.1.45 (#79 NAME-FLOW SPEC point 5, comment 7238224850): the pump
+   refills ONLY end holes, tail-first — NEVER a name in the middle.
+   The old scan (head → tail, fill EVERY empty seat) inserted a fresh
+   FIFO name into a mid-chain hole, ahead of the names behind it —
+   exactly the "random middle insertion" point 5 forbids. Now: fill
+   the empty TAIL suffix (from the tail inward to the first occupied
+   seat) and the empty HEAD prefix (from the head to the first
+   occupied seat); a hole with occupied seats on BOTH sides stays
+   empty for the advance to promote names into. A seat awaiting its
+   canonical name (heal-pending) is a barrier in both scans — the
+   pump never fills it (healBack owns it). The head prefix is filled
+   because the head is where the advance refills anyway (a skipped
+   advance leaves the head empty; the pump puts the oldest returned
+   name back there — the next name due to re-enter, not a random
+   middle insertion). */
 function queuePump() {
   if (deepMeditation) return; /* v0.1.38: the pump runs even in ?demooff=1 (see demoTick) */
+  for (let i = QUEUE_CHAIN.length - 1; i >= 0; i--) {
+    const s = queueSeat(QUEUE_CHAIN[i]);
+    if (!s) continue;
+    if (s.actor || healPendingSeats.has(s.code)) break;
+    refillQueueBack(s);
+  }
   for (let i = 0; i < QUEUE_CHAIN.length; i++) {
     const s = queueSeat(QUEUE_CHAIN[i]);
-    if (s && !s.actor) refillQueueBack(s);
+    if (!s) continue;
+    if (s.actor || healPendingSeats.has(s.code)) break;
+    refillQueueBack(s);
   }
 }
 /* The vacated back seat is refilled DISCREETLY (A5 point 4): a new
    fake fades in while seated — no walk-in from the door, no pop — while
    attention is on the stage. A brief empty back seat is fine; a visible
    pop-in is not. */
-/* v0.1.38: the back-seat refill draws from the spare names first;
-   once all 12 spares are in use (after ~12 turns), it reuses a BOOT
-   name whose reader has faded out (readers leave `actors` when they
-   fade, so their names become free again). The pool is 12 spares +
-   24 boot names = 36 for at most 24 queue + 6 reader slots, so the
-   queue can never starve — without the boot fallback the queue would
-   shrink by one per turn after the spares ran out. */
-function nextQueueFakeName() {
-  const spare = nextSpareFakeName();
-  if (spare) return spare;
-  for (const [, n] of SEED_FAKE) if (!actors.has(n)) return n;
+/* v0.1.44 (#79 fault 4): the CLOSED name ring — the return FIFO.
+   The fixed pool is 48 distinct names (24 boot + 12 seeded spares +
+   12 reserve names). Names circulate: a name leaves the head with its
+   performer, rides the stage + reading row, and RETURNS to this FIFO
+   when the bearer fades out of the room; the next queue advance (or
+   pump refill, or reseed) takes the OLDEST returned name. No name is
+   ever drawn from SPARE_FAKE_NAMES mid-session, and no name outside
+   the 48 ever appears. At boot the FIFO holds the 12 reserve names
+   (the in-transit buffer — about 10 advances happen before the first
+   reader fades, ~150 s in). If the FIFO is empty, the advance / refill
+   is SKIPPED (the seat stays empty for the pump; the demo performs
+   from the next eligible seat — demoHeadPerformerSeat scans the chain)
+   — never inject a fresh name to fill the gap.
+   nextQueueFakeName / nextSpareFakeName are DELETED (they were the
+   leak: every advance pumped a new spare name into the tail). */
+const nameReturnQueue = [];
+function takeReturnName() {
+  while (nameReturnQueue.length) {
+    const n = nameReturnQueue.shift();
+    if (!actors.has(n)) return n; /* defensive: never hand out a live name */
+  }
   return null;
+}
+function returnFakeName(name) {
+  if (!name || actors.has(name)) return; /* still in use — not returned yet */
+  if (nameReturnQueue.indexOf(name) >= 0) return; /* already queued */
+  nameReturnQueue.push(name);
+  queueLog('name-return', { name, fifo: nameReturnQueue.length });
+  /* v0.1.45 (#79 point 6): a name the heal-back is waiting for (it
+     was held by a reader when the last guest left) does NOT wait in
+     the FIFO for the advance to spend at the tail — it goes straight
+     onto its canonical seat. Only while healing (no real guests
+     present); otherwise the name waits in the FIFO like any return. */
+  maybeHealReturnedName(name);
+}
+/* A name just returned to the FIFO while healing is active: if the
+   heal-back is still waiting for it, pull it straight out of the
+   FIFO and place it on its canonical seat (healPlaceName). No-op
+   unless healing is active, the name is pending, and no real guest
+   is present (a new guest pauses healing until they leave). */
+function maybeHealReturnedName(name) {
+  if (!healActive || !healPending.has(name)) return;
+  if (realGuestCount() > 0) return;
+  removeFromFifo(name);
+  healPlaceName(name);
+  if (healPending.size === 0 && healActive) { healActive = false; queueLog('heal-done', { }); }
+}
+/* Preload the return FIFO with the reserve names (boot only). Called
+   once, after the SEED_FAKE seating below. */
+function seedNameReturnQueue() {
+  for (const n of RING_RESERVE_NAMES) if (!actors.has(n)) nameReturnQueue.push(n);
+}
+/* ---------- v0.1.45 (#79 NAME-FLOW SPEC point 6): RESTORE ON EXIT —
+   when the real guests have all left, the names return to the
+   original canonical order exactly (CANONICAL_SEAT_NAMES, the boot
+   seating). healBack() runs once, when the last real guest leaves
+   (doRemovePhatTu): for each chain seat it puts the canonical name
+   back — by swapping two bodies' names (temp-name renames, one
+   synchronous block, so the actors Map never sees a duplicate), by
+   exchanging a FIFO name for the wrong name on the seat, or by fading
+   a body in on an empty seat. A canonical name still held by a
+   READER (row 7 — never relabelled: the fortune belongs to the
+   reader's name) or out performing cannot be restored yet: it is
+   recorded in healPending and placed by healPlaceName() the moment
+   its reader fades and returns it (returnFakeName). The pump never
+   fills a heal-pending seat. The restore is a CHECKPOINT: once
+   canonical, the ring resumes and later advances rotate names again
+   (normal flow) — the point is that the conversion left no leftover
+   insertion behind. */
+function removeFromFifo(name) {
+  const i = nameReturnQueue.indexOf(name);
+  if (i >= 0) nameReturnQueue.splice(i, 1);
+}
+function fifoPush(name) {
+  if (!name || actors.has(name)) return;
+  if (nameReturnQueue.indexOf(name) >= 0) return;
+  nameReturnQueue.push(name);
+}
+/* Where is this fake name right now? 'chain' (seat code), 'fifo',
+   'reader', 'parked' (a seat's yieldedName), 'unseated' (on a body
+   with no seat — walking in/out, performing, waiting), or null
+   (nowhere — in hand in a heal worklist, or just deleted). */
+function locateFakeName(name) {
+  const a = actors.get(name);
+  if (a) {
+    if (a.seat) {
+      if (READING_ROW_SET.has(a.seat.code)) return { kind: 'reader', seat: a.seat.code };
+      if (QUEUE_CHAIN.indexOf(a.seat.code) >= 0) return { kind: 'chain', seat: a.seat.code };
+      return { kind: 'seated-other', seat: a.seat.code };
+    }
+    return { kind: 'unseated', seat: null };
+  }
+  if (nameReturnQueue.indexOf(name) >= 0) return { kind: 'fifo', seat: null };
+  for (const code of QUEUE_CHAIN) {
+    const s = queueSeat(code);
+    if (s && s.yieldedName === name) return { kind: 'parked', seat: code };
+  }
+  return null;
+}
+/* Place ONE canonical name onto its canonical seat — and, via the
+   worklist, any other pending names displaced by the swaps. The name
+   must be placeable: on a chain body (swap), in the FIFO / parked /
+   in hand (exchange / fade-in). If it is held by a reader or out
+   performing, it stays pending (healPending) for the return path.
+   Every swap is three renames in one synchronous block (temp name),
+   so the actors Map never sees a duplicate key. A displaced name
+   that is itself canonical goes back on the worklist (it is placed
+   on ITS canonical seat next); a displaced reserve name goes to the
+   FIFO (it is in-transit, with no canonical seat). */
+function healPlaceName(firstName) {
+  const worklist = [firstName];
+  const seen = new Set();
+  while (worklist.length) {
+    const name = worklist.shift();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const seatCode = CANONICAL_NAME_SEAT[name];
+    if (!seatCode) continue; /* not a canonical name — nothing to place */
+    const seat = queueSeat(seatCode);
+    if (!seat) continue;
+    healPending.delete(name);
+    healPendingSeats.delete(seatCode);
+    if (seat.actor && seat.actor.name === name) continue; /* already correct */
+    const loc = locateFakeName(name);
+    if (!loc || loc.kind === 'fifo' || loc.kind === 'parked') {
+      /* Free name (FIFO / parked / in hand): claim it, then put it on
+         the seat — rename the body there, or fade a body in. */
+      if (loc && loc.kind === 'parked') {
+        const parkSeat = queueSeat(loc.seat);
+        if (parkSeat) parkSeat.yieldedName = null; /* claim the park */
+      }
+      if (loc && loc.kind === 'fifo') removeFromFifo(name);
+      if (seat.actor) {
+        const wrong = seat.actor.name;
+        renameActor(seat.actor, name);
+        if (CANONICAL_NAME_SEAT[wrong]) worklist.push(wrong);
+        else fifoPush(wrong);
+        queueLog('heal-exchange', { name, seat: seatCode, wrong });
+      } else {
+        fadeInSeatedFake(name, seat); /* claims the seat synchronously */
+        queueLog('heal-fadein', { name, seat: seatCode });
+      }
+      continue;
+    }
+    if (loc.kind === 'chain') {
+      const other = actors.get(name); /* the body holding this name */
+      if (!other || !other.seat) { healPending.set(name, seatCode); if (!seat.actor) healPendingSeats.add(seatCode); queueLog('heal-pending', { name, seat: seatCode, reason: 'holder-seatless' }); continue; }
+      if (!seat.actor) {
+        /* The name is seated elsewhere and this seat is empty: no
+           body to swap with here — leave the seat empty for now
+           (pump-blocked) and let the other seat's heal displace the
+           name onto the worklist, which fades it in here. */
+        healPending.set(name, seatCode); healPendingSeats.add(seatCode);
+        queueLog('heal-pending', { name, seat: seatCode, reason: 'seated-elsewhere-empty-seat' });
+        continue;
+      }
+      /* Swap the two bodies' names (temp-name, one synchronous block). */
+      const wrong = seat.actor.name;
+      const fromSeat = other.seat.code;
+      renameActor(seat.actor, '__heal_tmp__');
+      renameActor(other, wrong);
+      renameActor(seat.actor, name);
+      if (CANONICAL_NAME_SEAT[wrong] && CANONICAL_NAME_SEAT[wrong] !== fromSeat) worklist.push(wrong);
+      queueLog('heal-swap', { name, seat: seatCode, from: fromSeat, wrong });
+      continue;
+    }
+    /* reader / unseated / seated-other: held and unavailable now. */
+    healPending.set(name, seatCode);
+    if (!seat.actor) healPendingSeats.add(seatCode);
+    queueLog('heal-pending', { name, seat: seatCode, reason: loc.kind });
+  }
+}
+/* Restore the canonical name order once, when the last real guest
+   leaves. Returns { restored, pending }. Sets healActive so names
+   returning later (readers fading) are placed by
+   maybeHealReturnedName. Idempotent: seats already canonical are
+   counted and skipped. */
+function healBack() {
+  if (realGuestCount() > 0) return { restored: 0, pending: 0, skipped: 'guests-present' };
+  healActive = true;
+  let restored = 0;
+  for (const code of QUEUE_CHAIN) {
+    const seat = queueSeat(code);
+    const want = CANONICAL_SEAT_NAMES[code];
+    if (!want) continue;
+    if (seat.actor && seat.actor.name === want) { restored++; continue; }
+    healPlaceName(want);
+    const s2 = queueSeat(code);
+    if (s2.actor && s2.actor.name === want) restored++;
+  }
+  const pending = healPending.size;
+  queueLog('heal-back', { restored, pending, fifo: nameReturnQueue.length });
+  if (pending === 0) { healActive = false; queueLog('heal-done', { restored }); }
+  return { restored, pending };
 }
 /* Fade a new fake IN at a seat, seated, facing the altar (Math.PI).
    The seat is claimed SYNCHRONOUSLY at entry (before the first
@@ -2290,8 +2741,8 @@ async function fadeInSeatedFake(name, seat) {
 }
 async function refillQueueBack(tailSeat) {
   if (!tailSeat || tailSeat.actor) return;
-  const name = nextQueueFakeName();
-  if (!name) return;
+  const name = takeReturnName(); /* v0.1.44 (#79 fault 4): the ring — the pump draws from the return FIFO, never from spares */
+  if (!name) return; /* FIFO empty — seat stays empty until a name returns; the demo performs from the next eligible seat */
   queueRefillCount++;
   queueLog('refill', { name, seat: tailSeat.code });
   await fadeInSeatedFake(name, tailSeat);
@@ -2301,31 +2752,39 @@ async function refillQueueBack(tailSeat) {
    performer vacates their queue seat to go to the stage (runDemoTurn
    for a demo head, doRaLay for a real guest). The queue is an ordered
    list of NAMES over ordered seats (head G01 first):
-   - the demo (fake) bodies behind the vacated seat keep their SEATS
-     and their BODIES — only their TAGS advance one step toward the
-     front: the body at chain position i takes the name that was at
-     i+1, tail-first (so no name is ever duplicated in the actors Map
+   - the bodies behind the vacated seat keep their SEATS and their
+     BODIES — only their TAGS advance one step toward the front:
+     the body at chain position i takes the name that was at i+1,
+     tail-first (so no name is ever duplicated in the actors Map
      mid-cascade — see renameActor);
    - the vacated seat is refilled by a discreet fade-in of a NEW body
      carrying the FRONT name (the name that just advanced into it);
-   - the last demo body in the cascade takes a FRESH pool name
-     (nextQueueFakeName — spares first, then freed boot names).
-   A REAL guest's name is PINNED to their own body: guest seats are
-   skipped in the cascade. v0.1.43 (bug 4): guests now sit at the TAIL
-   (tailFakeSeat), where a skipped seat blocks nobody — a pinned guest
-   mid-chain used to make the fake behind them jump two seats to the
-   head (three with two guests). The next performer always stands from
-   the head seat G01 (the #65 head-seat rule, unchanged). The reading
-   row is NOT in the chain and never relabelled.
-   Pool note: 36 names for at most 24 queue + 6 reader slots, so the
-   pool can never exhaust in practice; if it ever did, the advance is
-   skipped whole (a half-cascade would duplicate a name) and the
-   pump refills the seat when a name frees. */
+   - the last body in the cascade takes the OLDEST RETURNED name
+     from the ring FIFO (takeReturnName — v0.1.44 #79 fault 4: the name
+     that left the head earliest and has since faded out of the room;
+     NEVER a fresh spare — nextQueueFakeName is deleted).
+   v0.1.46 (Trang's front-seat promotion rule): a REAL guest's name
+   RIDES the cascade forward — the cascade is EVERY living body
+   after the vacated seat, fake AND pinned. When the person ahead
+   goes up, the guest's name moves one seat closer to the head (it
+   is never replaced, never enters the ring FIFO, never puppeted by
+   the demo); the body it leaves becomes fake again with the next
+   name. Pinned-ness is fixed up synchronously after the relabel
+   (before any await): a body holding a pinned name becomes the
+   pinned body (isFake=false, converted info, conversions map seat
+   updated). The next performer stands from the first ELIGIBLE seat
+   in chain order (usually the head G01; the #65 head-seat rule,
+   unchanged). The reading row is NOT in the chain and never
+   relabelled.
+   Pool note: 48 names for 36 queue + 6 reader slots. If the return
+   FIFO is empty (session start, before the first reader fades), the
+   advance is skipped whole (a half-cascade would duplicate a name)
+   and the pump refills the seat when a name returns. */
 async function queueAdvanceNames(vacatedSeat) {
   if (!vacatedSeat) return;
   const vi = QUEUE_CHAIN.indexOf(vacatedSeat.code);
   if (vi < 0) return; /* not a queue seat (reading row) — nothing advances */
-  const demoSeats = [];
+  const cascade = [];
   for (let i = vi + 1; i < QUEUE_CHAIN.length; i++) {
     const s = queueSeat(QUEUE_CHAIN[i]);
     if (!s || !s.actor) continue;
@@ -2338,28 +2797,74 @@ async function queueAdvanceNames(vacatedSeat) {
        unconditionally in its finally; walkInActor never reads the
        name; demo turns cannot start during an ambient cycle, so the
        ambient skip was dead code anyway). Only a body that will never
-       sit in the queue again is skipped: a real guest (name pinned —
-       and guests now sit at the tail, where they block nobody), a
-       dead body, or a DYING body (a fake yielding its seat to a
-       joining guest — relabelling it would lose the name when the
-       body is deleted). */
-    if (!a.isFake || a.dead || a.dying) continue;
-    demoSeats.push(s);
+       sit in the queue again is skipped: a dead body, or a DYING
+       body (a fake yielding its seat to a joining guest —
+       relabelling it would lose the name when the body is deleted).
+       v0.1.46: a real guest is NOT skipped — their pinned name rides
+       the cascade forward (Trang's front-seat promotion rule). */
+    if (a.dead || a.dying) continue;
+    cascade.push(s);
   }
-  const names = demoSeats.map((s) => s.actor.name);
-  const freshTail = nextQueueFakeName();
+  const names = cascade.map((s) => s.actor.name);
+  const freshTail = takeReturnName(); /* v0.1.44 (#79 fault 4): the ring — oldest RETURNED name, never a fresh spare */
   const frontName = names.length ? names[0] : freshTail;
-  if (!frontName) return; /* pool exhausted — cannot happen (36 > 30) */
-  if (names.length && !freshTail) return; /* half-cascade would duplicate a name — skip whole */
+  if (!frontName) { queueLog('name-advance-skip', { vacated: vacatedSeat.code, reason: 'fifo-empty' }); return; } /* FIFO empty — skip whole; the pump refills when a name returns */
+  if (names.length && !freshTail) { queueLog('name-advance-skip', { vacated: vacatedSeat.code, reason: 'fifo-empty' }); return; } /* half-cascade would duplicate a name — skip whole */
+  /* Pinned guests in this cascade: name -> their conversion record
+     (the seat they sit on now, the fake name they displaced, their
+     would-be seat). A body with isFake=false but no conversions
+     record should not exist (guests enter only via conversion);
+     keep it pinned anyway, using its converted info. */
+  const pinned = new Map();
+  for (let j = 0; j < cascade.length; j++) {
+    const body = cascade[j].actor;
+    const nm = names[j];
+    if (conversions.has(nm)) {
+      const rec = conversions.get(nm);
+      pinned.set(nm, { seat: cascade[j].code, displaced: rec.displaced, wouldBe: rec.wouldBe });
+    } else if (!body.isFake) {
+      pinned.set(nm, { seat: cascade[j].code, displaced: body.converted ? body.converted.from : null, wouldBe: null });
+    }
+  }
   /* relabel TAIL-FIRST: body j takes names[j+1]; the last takes the
      fresh name. Tail-first keeps every Map key valid at each step. */
-  for (let j = demoSeats.length - 1; j >= 0; j--) {
+  for (let j = cascade.length - 1; j >= 0; j--) {
     const newName = j + 1 < names.length ? names[j + 1] : freshTail;
-    renameActor(demoSeats[j].actor, newName);
+    renameActor(cascade[j].actor, newName);
+  }
+  /* Fix pinned-ness synchronously (before any await): a body now
+     holding a pinned name IS the pinned body (isFake=false, converted
+     info, conversions map seat updated to this seat); every other
+     cascade body is fake again. */
+  for (let j = 0; j < cascade.length; j++) {
+    const body = cascade[j].actor;
+    if (pinned.has(body.name)) {
+      const rec = pinned.get(body.name);
+      body.isFake = false;
+      body.converted = { from: rec.displaced, seat: cascade[j].code };
+      conversions.set(body.name, { seat: cascade[j].code, displaced: rec.displaced, wouldBe: rec.wouldBe });
+    } else {
+      body.isFake = true;
+      body.converted = null;
+    }
   }
   queueNameAdvanceCount++;
-  queueLog('name-advance', { vacated: vacatedSeat.code, front: frontName, relabelled: demoSeats.length });
-  await fadeInSeatedFake(frontName, vacatedSeat);
+  queueLog('name-advance', { vacated: vacatedSeat.code, front: frontName, tail: freshTail, fifo: nameReturnQueue.length, relabelled: cascade.length, pinned: [...pinned.keys()] });
+  /* The vacated seat gets a NEW body carrying the front name. The
+     body is created synchronously at call time (makeActor's fill
+     runs synchronously once the prototype has loaded), so if the
+     front name is a pinned guest's, flip it to the pinned body
+     synchronously right here — before any await — so the demo can
+     never pick it up as a fake during the fade. */
+  const fadeP = fadeInSeatedFake(frontName, vacatedSeat);
+  if (pinned.has(frontName)) {
+    const nb = vacatedSeat.actor;
+    const rec = pinned.get(frontName);
+    nb.isFake = false;
+    nb.converted = { from: rec.displaced, seat: vacatedSeat.code };
+    conversions.set(frontName, { seat: vacatedSeat.code, displaced: rec.displaced, wouldBe: rec.wouldBe });
+  }
+  await fadeP;
 }
 /* Reading row: first free seat in fill order (G19, G20, G21, G40, G41, G42 — left bank inner->outer, then right bank). */
 function readRowFreeSeat() {
@@ -2386,12 +2891,21 @@ async function readRowFadeOut(actor, evicted) {
      may already have claimed it for the next reader (concurrent eviction). */
   if (seat && seat.actor === actor) seat.actor = null;
   actors.delete(actor.name);
+  /* v0.1.44 (#79 fault 4): a fake reader's name RETURNS to the ring
+     FIFO (real guests' pinned names never enter the ring). */
+  if (actor.isFake) returnFakeName(actor.name);
 }
 /* Walk from the stage (bow point or fortune anchor) to a reading-row
-   seat and sit to read. The route doglegs right of the centre axis
-   first (2.0, -6.5) so the reader does NOT walk head-on into the next
-   performer walking in from row 1 on the centre axis, then down the
-   centre aisle to behind the reading seat, then onto the seat.
+   seat and sit to read. v0.1.44 (#79 fault 1): the route goes through
+   the shared router (aisleRoute, mode 'reading') — reader lane x=1.5
+   down to the back row gap, then straight into the seat. The old
+   (2.0, -6.5) dogleg is DELETED (its diagonal final leg from
+   (0, 10.15) to (7, 9.0) passed ~0.33 m from the seated reader at
+   (5, 9.0)); the reader lane keeps the reader 1.5 m off the centre
+   axis, so they never walk head-on into the next performer coming up
+   the axis. The march-turn at the seat is DELETED too (fault 2): the
+   final leg is straight-in (-z), so the actor arrives facing the
+   altar and sits immediately.
    Returns the seat, or null if the row stayed full (the caller then
    fades the actor out where they stand). */
 async function walkToReadingRow(actor, plan) {
@@ -2441,14 +2955,17 @@ async function walkToReadingRow(actor, plan) {
   try {
     if (rowFullAtStart) {
       /* All six reading seats share z = 9.0, so the first two legs
-         (dogleg [2.0, -6.5], then the aisle behind row 7) do not
-         depend on which seat this performer will take. v0.1.43:
-         the aisle point is a CLAIMED WAITER_SPOTS spot (bug 3 fix),
-         not the single [0, 10.15] every waiter stacked on. No endFace
-         here — the facing is steered at the seat, after the walk. */
+         (reader lane, then the aisle behind row 7) do not depend on
+         which seat this performer will take. v0.1.43: the aisle point
+         is a CLAIMED WAITER_SPOTS spot (bug 3 fix), not the single
+         [0, 10.15] every waiter stacked on. v0.1.44 (#79 fault 1):
+         the route is the shared router (aisleRoute, mode 'reading'
+         to the spot) — no (2.0, -6.5) dogleg. No endFace here — the
+         facing is steered at the seat, after the walk. */
       const waiterSpot = claimWaiterSpot() || [0, 10.15];
+      const sx = actor.group.position.x, sz = actor.group.position.z;
       try {
-        await walkPath(actor, [[2.0, -6.5], waiterSpot]);
+        await walkPath(actor, aisleRoute(sx, sz, waiterSpot[0], waiterSpot[1], 'reading', actor, null));
       } catch (e) { releaseWaiterSpot(waiterSpot); throw e; }
       /* Wait at the aisle for a natural fade to free a seat, then
          claim it AT ONCE: the check and the claim run in one tick
@@ -2457,13 +2974,17 @@ async function walkToReadingRow(actor, plan) {
          1.5 s "settle" existed only for the shift-up cascade, which
          is gone — a freed seat means the old reader has already
          faded out, because readRowFadeOut clears the seat only after
-         the fade). Clip 'walk' the whole time (walking in place,
-         never idle) so standingSample never reads this performer as
-         standing-still. Bounded 30 s — a demo reader's remaining
-         clock is at most ~24 s at walk-start; the fallback below
-         covers the rest (e.g. a just-sat real-guest reader with a
-         fresh clock). */
-      setClip(actor, 'walk');
+         the fade). v0.1.44 (#79 fault 2): the waiter stands IDLE at
+         the claimed spot (clip 'idle'), NOT marching in place — the
+         plan's idle-waiter rule (the spot is behind the reading row,
+         clear of the stage, so the idle waiter does not block the
+         next rise — demoStageClearForRise treats a last stage actor
+         behind the reading row as clear). Bounded 30 s — a demo
+         reader's remaining clock is at most ~24 s at walk-start (clocks
+         are 120 s from bow start, v0.1.44r2); the
+         fallback below covers the rest (e.g. a just-sat real-guest
+         reader with a fresh clock). */
+      setClip(actor, 'idle');
       const tWait0 = Date.now();
       while (Date.now() - tWait0 < 30000) {
         const f = readRowFreeSeat();
@@ -2488,32 +3009,39 @@ async function walkToReadingRow(actor, plan) {
       /* Final leg onto the chosen seat, FACING THE TRAVEL DIRECTION
          (v0.1.43 bug 1 fix: NO endFace — the old Math.PI steered the
          performer to face the altar DURING this leg, so they walked
-         backwards/sideways into the seat). The turn to the altar
-         happens at the seat, after this leg (below). */
-      await walkPath(actor, [[seat.x, seat.z]]);
+         backwards/sideways into the seat). v0.1.44 (#79 fault 1):
+         the leg goes through the shared router (mode 'reading', from
+         the waiter spot — laterally along the wait area, then
+         straight in), NOT a direct diagonal from the spot to the
+         seat. The turn to the altar happens at the seat, after this
+         leg (below). */
+      const wx = actor.group.position.x, wz = actor.group.position.z;
+      await walkPath(actor, aisleRoute(wx, wz, seat.x, seat.z, 'reading', actor, seat));
     } else {
       /* v0.1.43 (bug 1 fix): walk FORWARD to the seat — NO endFace.
          The v0.1.41 endFace=Math.PI steered the performer to face
          the altar DURING the last leg, so on the lateral final leg
          (up to 7 m sideways, z 10.15 -> 9.0) they walked backwards
-         toward the seat (Trang's screenshot, quẻ 72). The turn to
-         the altar happens at the seat, after this leg (below) —
-         #75 ITEM A's faithful order: walk forward, rotate while
-         standing at the seat, then sit. */
-      await walkPath(actor, [[2.0, -6.5], [0, seat.z + 1.15], [seat.x, seat.z]]);
+         toward the seat (Trang's screenshot, quẻ 72). v0.1.44
+         (#79 fault 1): the route is the shared router (mode
+         'reading' — reader lane x=1.5, back row gap, straight in);
+         the (2.0, -6.5) dogleg and the centre-axis leg are gone.
+         The turn to the altar happens at the seat, after this leg
+         (below) — #75 ITEM A's faithful order: walk forward, rotate
+         while standing at the seat, then sit. */
+      const px = actor.group.position.x, pz = actor.group.position.z;
+      await walkPath(actor, aisleRoute(px, pz, seat.x, seat.z, 'reading', actor, seat));
     }
-    /* v0.1.43 (bug 1 fix, #75 ITEM A faithful order): the walk above
-       ends facing the travel direction. Now, while still STANDING AT
-       THE SEAT, rotate to face the altar FIRST (0.4 s), and only THEN
-       play the sit. At sit start the devotee already faces the altar
-       (ITEM A's acceptance), with no rotation while seated and no
-       moonwalk. v0.1.43 (ss=2 fix): the turn MARCHES in place (walk
-       clip, root motion zeroed) — on the idle clip it read as
-       standing-still, and it overlapped the next performer's 12 s bow
-       window about every other turn (test82a 9o/9o2b: maxSS=2, 14
-       ss2events). Marching reads as in-transit, so maxSS stays 1. */
-    setClip(actor, 'walk');
-    await faceToward(actor, 0, -1, 0.4);
+    /* v0.1.44 (#79 fault 2): the march-turn at the seat is DELETED.
+       The final leg is straight-in (-z), so walkPath already faces
+       the actor toward the altar (π) before it — the actor arrives
+       facing the altar and sits immediately. (v0.1.43 turned AT THE
+       SEAT with the walk clip because the old final leg was lateral
+       and the actor arrived facing sideways; with a straight-in
+       final leg there is nothing to turn. An idle turn here would
+       read as standing-still and overlap the next performer's bow
+       window (ss=2); a march-turn would play the walk clip at
+       velocity 0 (fault 2). Neither is needed.) */
     actor.group.position.y = SEAT_REST_Y;
     await sitDown(actor);
   } catch (e) {
@@ -2523,9 +3051,16 @@ async function walkToReadingRow(actor, plan) {
   }
   actor.seated = true;
   actor.reading = true;
-  const until = (plan && plan.drawEnd ? plan.drawEnd : Date.now()) + READ_SIT_MS;
+  /* v0.1.44r2 (#79): 2-min TOTAL-TURN clock (Anita via Claude comment
+     7235626551) — 2 minutes = the WHOLE turn (bow + draw + read),
+     clock starts at the START OF THE BOW. The reader fades at
+     bowStart + 120 s, so the remaining read time is 120 s minus the
+     elapsed bow + draw + walk. (Old rule: drawEnd + 120 s.) If no bow
+     start is known (defensive), fall back to the draw time, then now. */
+  const bowStart = (plan && plan.bowStart) || actor.bowStart || (plan && plan.drawEnd) || Date.now();
+  const until = bowStart + READ_SIT_MS;
   readRow.push({ actor, seat, until, isReal: !actor.isFake });
-  queueLog('read-seat', { name: actor.name, seat: seat.code, untilInS: Math.round((until - Date.now()) / 1000) });
+  queueLog('read-seat', { name: actor.name, seat: seat.code, untilInS: Math.round((until - Date.now()) / 1000), clock: 'bow+120s' });
   return seat;
 }
 /* Fade out readers whose ~2 min is up (called every demoTick). */
@@ -2646,10 +3181,10 @@ function withStageLock(fn) {
 /* v0.1.41 (#75 ITEM B): a real guest is NEVER promoted to G01 any
    more — bodies do not move, so the old "seated at G01" check would
    always time out (120 s) and blow the #61 listener's 65 s timeout.
-   v0.1.43 (bug 4): the guest joins at the TAIL (doAddPhatTu:
-   tailFakeSeat) and performs from their OWN seat (doRaLay already
-   walks from the guest's own seat as a fallback). The wait is now
-   "seated + settled on ANY chain seat": the guest counts as ready
+   v0.1.44 (#79 fault 3): the guest joins at the NEAREST-TO-ALTAR
+   empty seat (doAddPhatTu: tryBestSeat) and performs from their OWN
+   seat (doRaLay already walks from the guest's own seat as a
+   fallback). The wait is now "seated + settled on ANY chain seat": the guest counts as ready
    the moment they sit down, so the demo pipeline is blocked
    (realWaiters) from then on and the stage wait below decides the
    turn order. The g2-deadlock rationale still holds (demo turns run
@@ -2780,6 +3315,7 @@ async function runDemoTurn(plan) {
       actor.dead = true;
       scene.remove(actor.group);
       actors.delete(actor.name);
+      if (actor.isFake) returnFakeName(actor.name); /* v0.1.44 (#79 fault 4): a fake who fades out returns their name to the ring */
       plan.state = 'dead';
       return;
     }
@@ -2790,6 +3326,7 @@ async function runDemoTurn(plan) {
     actor.out = 'dang lay';
     plan.state = 'stage';
     plan.stageStart = Date.now();
+    plan.bowStart = plan.stageStart; /* v0.1.44r2 (#79): 2-min TOTAL-turn clock starts at the START OF THE BOW (the demo's single bow starts here; the 'stage' demoLog t is the same instant) */
     demoLog('stage', plan, { rotY: Math.round(actor.group.rotation.y * 1000) / 1000 });
     await playBow(actor); /* single bow (~4 s at timescale 1.5), facing the altar */
     plan.bowEnd = Date.now();
@@ -2834,8 +3371,10 @@ async function runDemoTurn(plan) {
     demoLastStageActor = actor; /* v0.1.40: track the performer through the 0.4 s turn — the state gate stays closed until they are observed walking away (the time cap alone did not stop a real guest's raLay, which never checked it). */
     /* v0.1.38 (A5/A6 + Trang's reading-row decision): the performer
        does NOT walk back to a seat. They turn (only now) and walk to
-       the READING ROW (row 7) to sit and read for ~2 min, then fade
-       out. If the row stayed full, they fade out where they stand. */
+       the READING ROW (row 7) to sit and read for the remainder of
+       their 2-min TOTAL turn (clock from the start of the bow,
+       v0.1.44r2), then fade out. If the row stayed full, they fade
+       out where they stand. */
     plan.state = 'reading';
     await faceToward(actor, 0, 1, 0.4);
     if (!(await walkToReadingRow(actor, plan))) {
@@ -2850,6 +3389,7 @@ async function runDemoTurn(plan) {
       setClip(actor, 'walk');
       await fadeActor(actor, 1, 0, DEMO_FADE_MS);
       actor.dead = true; scene.remove(actor.group); actors.delete(actor.name);
+      if (actor.isFake) returnFakeName(actor.name); /* v0.1.44 (#79 fault 4): a fake who fades out returns their name to the ring */
       demoNextStepOutAt = Date.now();
     }
   } catch (e) {
@@ -3747,11 +4287,12 @@ async function runCommand(cmd, args) {
      onto, so a real raLay takes the direct path instead:
      v0.1.41 (#75 ITEM B): bodies never move now, so the guest is
      NEVER promoted to the head seat — they perform from their OWN
-     seat (v0.1.43 bug 4: doAddPhatTu seats them at the TAIL;
-     demoWaitGuestSettled waits for "seated + settled on a chain
-     seat", NOT for G01). The queue advances by NAME (queueAdvanceNames
-     relabels fake bodies one step; a real guest's own name stays
-     pinned to their own body — and at the tail it blocks nobody).
+     seat (v0.1.44r2 #79 fault 3: doAddPhatTu seats them at the first
+     empty chain seat; demoWaitGuestSettled waits for "seated +
+     settled on a chain seat", NOT for G01). The queue advances by
+     NAME (queueAdvanceNames relabels fake bodies one step; a real
+     guest's own name stays pinned to their own body — the cascade
+     skips their seat, so no fake jumps over them).
      - the guest waits SEATED in the queue until settled
        (demoWaitGuestSettled, bounded by DEMO_QUEUE_WAIT_MS (120 s));
      - then waits for the stage to free (demoWaitStageFree, same
@@ -3910,7 +4451,23 @@ const SEED_FAKE = [
   [6, 'Diệu Pháp'], [7, 'Thiện Tâm'], [10, 'Phúc Đức'], [9, 'Tuệ Minh'], [12, 'An Nhiên'], [15, 'Diệu Liên'],
   [21, 'Phúc Lâm'], [22, 'Tuệ Nhi'], [23, 'Quang Minh'], [24, 'An Lạc'], [25, 'Thiện Duyên'], [26, 'Phước Huệ'],
   [27, 'Thiện Phước'], [28, 'Quang Đức'], [31, 'Tịnh An'], [30, 'Diệu Ngọc'], [33, 'Phúc An'], [36, 'Thiện Hạnh'],
+  /* v0.1.44 (#79): the 12 outer-ring seats join QUEUE_CHAIN (Anita via
+     Cừu comment 7232708987) — seed them at boot with the spare names
+     (11 distinct spares + 'Diệu Hạnh', new). 'Phúc An' is NOT reused
+     here: it is already seated at G34 (boot name), so it stays out of
+     the seed. The chain is now 36 seats, all occupied at boot. */
+  [8, 'Diệu Tâm'], [11, 'Thiện Đức'], [13, 'Tuệ An'], [14, 'Quang Tâm'], [16, 'An Hòa'], [17, 'Thiện Minh'],
+  [29, 'Diệu An'], [32, 'Phúc Tâm'], [34, 'Tuệ Đức'], [35, 'Quang An'], [37, 'Thiện An'], [38, 'Diệu Hạnh'],
 ];
+/* v0.1.44 (#79 fault 4): the CLOSED name ring. The fixed name pool for
+   the session is 48 distinct names = 24 boot + 12 seeded spares + 12
+   reserve names below. RING_RESERVE_NAMES are preloaded into the
+   return FIFO at boot (never seated at boot) — they are the in-transit
+   buffer: one name is consumed per queue advance, and a name returns
+   to the FIFO when its bearer fades out of the reading row. Spares are
+   used ONLY at seeding (this list + the seed above); no name outside
+   the 48 ever appears mid-session. */
+const RING_RESERVE_NAMES = ['Tịnh Đức', 'Minh Tâm', 'Tuệ Hạnh', 'Diệu Minh', 'Minh Đức', 'Diệu Phước', 'Quang Hạnh', 'Phúc Minh', 'Tuệ Tâm', 'An Đức', 'Diệu Đức', 'Tịnh Hạnh'];
 SEED_FAKE.forEach(([si, name]) => {
   const seat = seats[si];
   const actor = makeActor(name, seat, true);
@@ -3919,10 +4476,117 @@ SEED_FAKE.forEach(([si, name]) => {
   actor.group.rotation.y = Math.PI;
   actor.tag.position.y = TAG_Y_SEAT; actor.seated = true;
 });
+/* v0.1.44 (#79 fault 4): preload the name-return FIFO with the 12
+   reserve names (boot only — the in-transit buffer). */
+seedNameReturnQueue();
+/* v0.1.45 (#79 NAME-FLOW SPEC point 6, comment 7238224850): the
+   CANONICAL name order — the boot seating, seat code -> fake name
+   (SEED_FAKE + seat table). When the last real guest leaves,
+   healBack() restores names to exactly this order. Built once here,
+   right after the boot seating. */
+const CANONICAL_SEAT_NAMES = {};
+SEED_FAKE.forEach(([si, name]) => { const s = seats[si]; if (s) CANONICAL_SEAT_NAMES[s.code] = name; });
+const CANONICAL_NAME_SEAT = {};
+for (const c in CANONICAL_SEAT_NAMES) CANONICAL_NAME_SEAT[CANONICAL_SEAT_NAMES[c]] = c;
+/* Heal state (point 6): names the heal-back is still waiting for
+   (held by readers when the last guest left) and the seats waiting
+   for them. healActive is true while a heal is outstanding. */
+const healPending = new Map(); /* name -> seat code */
+const healPendingSeats = new Set(); /* seat codes awaiting their canonical name (pump must not fill them) */
+let healActive = false;
+/* Live conversions (debug + tests): guest name -> { seat, displaced,
+   wouldBe }. Set in convertSeatForGuest, cleared in doRemovePhatTu. */
+const conversions = new Map();
 
 /* ---------- main loop: mixers, glow, lantern flicker ---------- */
 const clock = new THREE.Clock();
 let elapsed = 0;
+/* ---------- v0.1.44 (#79): DEBUG OVERLAY (acceptance evidence) ----------
+   OFF by default (the broadcast frame stays clean). Enable with
+   ?debug=1 or PhongLive.debug(true). When on, a 2D canvas over the
+   scene draws, every frame: per-seat code + name + status colour
+   (green = seated fake, cyan = real guest, yellow = reserved /
+   arriving, grey = empty), every active walk route as a polyline
+   (actor._debugPath, set by walkPath), and a text panel with the
+   name-return FIFO, ring size, demo state, maxSS and the route-
+   violation count — so a scenario VIDEO itself shows the internal
+   state at each decision moment. The overlay never touches the room
+   logic; a draw error is swallowed so it can never break the room. */
+let plDebugOn = false;
+try { plDebugOn = new URLSearchParams(location.search).get('debug') === '1'; } catch (e) {}
+const plDebugDiv = document.createElement('div');
+plDebugDiv.id = 'plDebug';
+plDebugDiv.style.cssText = 'position:fixed;inset:0;z-index:30;pointer-events:none;display:none';
+const plDebugCanvas = document.createElement('canvas');
+plDebugCanvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%';
+const plDebugPanel = document.createElement('div');
+plDebugPanel.style.cssText = 'position:absolute;top:8px;left:8px;max-width:360px;background:rgba(0,0,0,.68);color:#ffe9b8;font:11px/1.5 monospace;padding:6px 8px;border-radius:6px;white-space:pre-wrap';
+plDebugDiv.appendChild(plDebugCanvas);
+plDebugDiv.appendChild(plDebugPanel);
+document.body.appendChild(plDebugDiv);
+const _dbgV = new THREE.Vector3();
+function dbgProject(x, y, z) {
+  _dbgV.set(x, y, z).project(camera);
+  if (_dbgV.z > 1) return null;
+  return [(_dbgV.x * 0.5 + 0.5) * innerWidth, (-_dbgV.y * 0.5 + 0.5) * innerHeight];
+}
+function debugOverlayDraw() {
+  try {
+    plDebugDiv.style.display = plDebugOn ? 'block' : 'none';
+    if (!plDebugOn) return;
+    if (plDebugCanvas.width !== innerWidth || plDebugCanvas.height !== innerHeight) {
+      plDebugCanvas.width = innerWidth; plDebugCanvas.height = innerHeight;
+    }
+    const ctx = plDebugCanvas.getContext('2d');
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    /* active walk routes (polylines from the actor through the waypoints) */
+    for (const a of actors.values()) {
+      if (!a._debugPath || !a._debugPath.length || a.dead) continue;
+      ctx.strokeStyle = '#ff9f1c'; ctx.lineWidth = 2; ctx.beginPath();
+      const start = dbgProject(a.group.position.x, 0.6, a.group.position.z);
+      if (!start) continue;
+      ctx.moveTo(start[0], start[1]);
+      for (const [wx, wz] of a._debugPath) {
+        const p = dbgProject(wx, 0.6, wz);
+        if (p) ctx.lineTo(p[0], p[1]);
+      }
+      ctx.stroke();
+    }
+    /* seats: dot + code + name, coloured by status */
+    ctx.font = '11px monospace'; ctx.textAlign = 'center';
+    for (const s of seats) {
+      const p = dbgProject(s.x, 0.7, s.z);
+      if (!p) continue;
+      const a = s.actor;
+      let col = '#888', label = s.code + ' —';
+      if (a) {
+        if (a.isFake) col = a.seated ? '#3f6' : '#fd0';
+        else col = a.seated ? '#0cf' : '#fd0';
+        label = s.code + ' ' + a.name;
+      }
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(p[0], p[1], 4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillText(label, p[0], p[1] - 7);
+    }
+    /* waiter spots */
+    for (const sp of WAITER_SPOTS) {
+      const p = dbgProject(sp[0], 0.7, sp[1]);
+      if (!p) continue;
+      ctx.strokeStyle = '#f0f'; ctx.lineWidth = 1;
+      ctx.strokeRect(p[0] - 6, p[1] - 6, 12, 12);
+    }
+    /* text panel: FIFO + ring + demo state + asserts */
+    const headSeat = queueSeat(QUEUE_HEAD_CODE);
+    const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
+    plDebugPanel.textContent =
+      'v0.1.46 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats, pool 48 names\n' +
+      'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
+      'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
+      'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
+      'readers ' + readRow.length + '/6  |  actors ' + actors.size + '\n' +
+      'convert: ' + (conversions.size ? [...conversions.entries()].map(([g, c]) => g + '@' + c.seat + ' (' + c.displaced + '→' + (c.wouldBe || 'fifo') + ')').join(', ') : '—') + '  |  heal: ' + (healActive ? 'pending ' + [...healPending.keys()].join(', ') : 'clean');
+  } catch (e) {}
+}
 function animate() {
   requestAnimationFrame(animate);
   const dt = Math.min(clock.getDelta(), 0.1);
@@ -3962,8 +4626,20 @@ function animate() {
   altarLight.intensity = 58 + Math.sin(elapsed * 3.1) * 5;
   controls.update();
   renderer.render(scene, camera);
+  if (plDebugOn) debugOverlayDraw(); /* v0.1.44 (#79): debug overlay (?debug=1) */
 }
 animate();
+/* v0.1.44 (#79): debug toggles + state for the test rig / verifiers. */
+window.PhongLive.debug = (on) => { plDebugOn = !!on; plDebugDiv.style.display = plDebugOn ? 'block' : 'none'; return { ok: true, debug: plDebugOn }; };
+window.PhongLive.__debugState = () => ({
+  debug: plDebugOn, chain: QUEUE_CHAIN.length, fifo: nameReturnQueue.slice(), ringSize: 48,
+  routeViolations: routeViolationCount, advances: queueNameAdvanceCount, refills: queueRefillCount,
+  maxSS: standingMaxSS, readers: readRow.length, actors: actors.size,
+  queue: QUEUE_CHAIN.map((c) => { const s = queueSeat(c); return { seat: c, name: s && s.actor ? s.actor.name : null, fake: s && s.actor ? !!s.actor.isFake : null, seated: s && s.actor ? !!s.actor.seated : null }; }),
+  convert: [...conversions.entries()].map(([guest, c]) => ({ guest, seat: c.seat, displaced: c.displaced, wouldBe: c.wouldBe })),
+  heal: { active: healActive, pending: [...healPending.entries()].map(([name, seat]) => ({ name, seat })), seats: [...healPendingSeats] },
+  canonical: Object.assign({}, CANONICAL_SEAT_NAMES),
+});
 
 /* Lift the loading veil once the monk prototype has landed (or after a
    grace period — a placeholder body keeps the room usable regardless). */
