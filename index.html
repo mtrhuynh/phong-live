@@ -4461,17 +4461,17 @@ try {
    now at G07, G08, G10, G11, G13, G16 (left) and G28, G29, G31, G32,
    G34, G37 (right) — all 24 in frame by projection. */
 const SEED_FAKE = [
-  [0, 'Minh Ân'], [1, 'Thanh Tâm'], [2, 'Diệu Âm'], [3, 'Diệu Hương'], [4, 'Tịnh Tâm'], [5, 'Hạnh Nguyên'],
-  [6, 'Diệu Pháp'], [7, 'Thiện Tâm'], [10, 'Phúc Đức'], [9, 'Tuệ Minh'], [12, 'An Nhiên'], [15, 'Diệu Liên'],
-  [21, 'Phúc Lâm'], [22, 'Tuệ Nhi'], [23, 'Quang Minh'], [24, 'An Lạc'], [25, 'Thiện Duyên'], [26, 'Phước Huệ'],
-  [27, 'Thiện Phước'], [28, 'Quang Đức'], [31, 'Tịnh An'], [30, 'Diệu Ngọc'], [33, 'Phúc An'], [36, 'Thiện Hạnh'],
-  /* v0.1.44 (#79): the 12 outer-ring seats join QUEUE_CHAIN (Anita via
-     Cừu comment 7232708987) — seed them at boot with the spare names
-     (11 distinct spares + 'Diệu Hạnh', new). 'Phúc An' is NOT reused
-     here: it is already seated at G34 (boot name), so it stays out of
-     the seed. The chain is now 36 seats, all occupied at boot. */
-  [8, 'Diệu Tâm'], [11, 'Thiện Đức'], [13, 'Tuệ An'], [14, 'Quang Tâm'], [16, 'An Hòa'], [17, 'Thiện Minh'],
-  [29, 'Diệu An'], [32, 'Phúc Tâm'], [34, 'Tuệ Đức'], [35, 'Quang An'], [37, 'Thiện An'], [38, 'Diệu Hạnh'],
+  /* v0.1.49 (Anita/Cừu 01/12): chi gieo 14 ghe COT 1 (QUEUE_CHAIN) luc boot —
+     cot 2 & 3 (doc xam) de TRONG, chi fill khi co nguoi rut xam. Thu tu = chuoi
+     cho lay: G01(1.1T),G22(1.1P),G04,G25,... index seats[] tuong ung.
+     34 ten con lai nam o FIFO du tru (RING_RESERVE_NAMES ben duoi) -> vong 48 ten kin. */
+  [0,  'Minh Ân'],   [21, 'Thanh Tâm'],   /* G01 / G22  (1.1) */
+  [3,  'Diệu Âm'],   [24, 'Diệu Hương'],  /* G04 / G25  (1.2) */
+  [6,  'Tịnh Tâm'],  [27, 'Hạnh Nguyên'], /* G07 / G28  (1.3) */
+  [9,  'Diệu Pháp'], [30, 'Thiện Tâm'],   /* G10 / G31  (1.4) */
+  [12, 'Phúc Đức'],  [33, 'Tuệ Minh'],    /* G13 / G34  (1.5) */
+  [15, 'An Nhiên'],  [36, 'Diệu Liên'],   /* G16 / G37  (1.6) */
+  [18, 'Phúc Lâm'],  [39, 'Tuệ Nhi'],     /* G19 / G40  (1.7, sat cua) */
 ];
 /* v0.1.44 (#79 fault 4): the CLOSED name ring. The fixed name pool for
    the session is 48 distinct names = 24 boot + 12 seeded spares + 12
@@ -4481,7 +4481,7 @@ const SEED_FAKE = [
    to the FIFO when its bearer fades out of the reading row. Spares are
    used ONLY at seeding (this list + the seed above); no name outside
    the 48 ever appears mid-session. */
-const RING_RESERVE_NAMES = ['Tịnh Đức', 'Minh Tâm', 'Tuệ Hạnh', 'Diệu Minh', 'Minh Đức', 'Diệu Phước', 'Quang Hạnh', 'Phúc Minh', 'Tuệ Tâm', 'An Đức', 'Diệu Đức', 'Tịnh Hạnh'];
+const RING_RESERVE_NAMES = ['Quang Minh','An Lạc','Thiện Duyên','Phước Huệ','Thiện Phước','Quang Đức','Tịnh An','Diệu Ngọc','Phúc An','Thiện Hạnh','Diệu Tâm','Thiện Đức','Tuệ An','Quang Tâm','An Hòa','Thiện Minh','Diệu An','Phúc Tâm','Tuệ Đức','Quang An','Thiện An','Diệu Hạnh','Tịnh Đức','Minh Tâm','Tuệ Hạnh','Diệu Minh','Minh Đức','Diệu Phước','Quang Hạnh','Phúc Minh','Tuệ Tâm','An Đức','Diệu Đức','Tịnh Hạnh']; /* v0.1.49: 34 ten KHONG gieo luc boot -> nap het vao FIFO tra ten (cot 2-3 de trong). 14 ten da gieo o SEED_FAKE + 34 nay = 48 ten kin. */
 SEED_FAKE.forEach(([si, name]) => {
   const seat = seats[si];
   const actor = makeActor(name, seat, true);
@@ -4593,7 +4593,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.48 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats, pool 48 names\n' +
+      'v0.1.49 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats, pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
