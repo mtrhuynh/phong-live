@@ -1279,18 +1279,12 @@ function aisleRoute(fx, fz, tx, tz, mode, actor, destSeat) {
        the walk never cuts diagonally across the row.) */
     pts.push([fx, fz + 1.15], [0, fz + 1.15], [0, BOW_POINT.z + 1.05], [BOW_POINT.x, BOW_POINT.z]);
   } else if (mode === 'reading') {
-    /* stage -> reading seat (or waiting point -> reading seat): reader
-       lane x=1.5 -> back row gap -> straight in. If already behind the
-       reading row (fz >= 10.15, e.g. a waiter at a WAITER_SPOT), go
-       laterally at the current z, then straight in — no detour back to
-       the lane. */
-    if (fz >= 10.15) {
-      if (Math.abs(fx - tx) > 0.01) pts.push([tx, fz]);
-      pts.push([tx, tz]);
-    } else {
-      if (Math.abs(fx - READER_LANE_X) > 0.01) pts.push([READER_LANE_X, fz]);
-      pts.push([READER_LANE_X, 10.15], [tx, 10.15], [tx, tz]);
-    }
+    /* v0.1.48 (Anita hinh note 01/12): doc xam = cot 2/3 (rai khap cac hang).
+       Di theo LOI NGOAI (x=+-6) roi lach vao hang tu PHIA SAU — giong mode
+       'seat' — de nguoi doc xam KHONG bao gio di qua mat nguoi dang ngoi. */
+    const rax = tx >= 0 ? 6.0 : -6.0;
+    if (Math.abs(fx - rax) > 0.01) pts.push([rax, fz]);
+    pts.push([rax, tz + 1.15], [tx, tz + 1.15], [tx, tz]);
   } else if (mode === 'seat') {
     /* door / waiting point -> queue seat: side aisle -> row gap -> straight in. */
     const ax = tx >= 0 ? 6.0 : -6.0;
@@ -2321,7 +2315,7 @@ function demoEligibleActor(seat) {
    The queue PUMP (queuePump, every demoTick) only refills an empty
    chain seat by discreet fade-in; the advance itself happens in
    queueAdvanceNames when a performer vacates their seat. */
-const QUEUE_CHAIN = ['G01','G02','G03','G22','G23','G24','G04','G05','G06','G25','G26','G27','G07','G08','G09','G28','G29','G30','G10','G11','G12','G31','G32','G33','G13','G14','G15','G34','G35','G36','G16','G17','G18','G37','G38','G39'];
+const QUEUE_CHAIN = ['G01','G22','G04','G25','G07','G28','G10','G31','G13','G34','G16','G37','G19','G40']; /* v0.1.48 (Anita hinh note 01/12): COT 1 (trong, sat tham) ca 2 ben la CHO LAY. Dau chuoi G01=1.1 trai, G22=1.1 phai (xen ke trai-phai); duoi chuoi G19/G40=1.6 (sat cua) la cho NGUOI MOI vao; ten DON dan len 1.1 de ra lay, than khong di. Cot 2-3 khong con trong hang cho. */
 const QUEUE_HEAD_CODE = 'G01';
 const QUEUE_TAIL_CODE = 'G39';
 /* v0.1.47 (#79 — Anita's settled row-major rule, 30 Nov 2026,
@@ -2344,7 +2338,7 @@ const QUEUE_TAIL_CODE = 'G39';
    is never displaced — the guest takes the next seat and advances
    into the head seat with the promotion flow when the front person
    goes up. */
-const LEFT_WING_ORDER = ['G01','G02','G03','G04','G05','G06','G07','G08','G09','G10','G11','G12','G13','G14','G15','G16','G17','G18'];
+const LEFT_WING_ORDER = ['G01','G04','G07','G10','G13','G16','G19']; /* v0.1.48: nguoi THAT vao chiem COT 1 BEN TRAI (cho lay), front-most (1.1) truoc; het cot trai moi tran sang cot 1 phai (xu ly o convertCandidate). */
 /* v0.1.38 (Trang, 2026-11-21 22:27): READING ROW — row 7 (z=9.0, the
    farthest row, nearest the outer edge of the camera frame), EMPTY BY
    DEFAULT and reserved for readers. After drawing, a performer goes
@@ -2368,7 +2362,7 @@ const LEFT_WING_ORDER = ['G01','G02','G03','G04','G05','G06','G07','G08','G09','
    OLDEST reader fades out early ONLY if no seat frees within 30 s
    (a real guest keeps reading on their private panel — the panel
    lifetime is tied to the board hold, not the avatar). */
-const READING_ROW_CODES = ['G19','G20','G21','G40','G41','G42'];
+const READING_ROW_CODES = ['G02','G23','G05','G26','G08','G29','G11','G32','G14','G35','G17','G38','G20','G41','G03','G24','G06','G27','G09','G30','G12','G33','G15','G36','G18','G39','G21','G42']; /* v0.1.48 (Anita hinh note 01/12): DOC XAM = COT 2 roi COT 3 (de trong mac dinh). Lap 2.1 ca 2 ben truoc, xuong 2.6, het cot 2 moi sang cot 3; cung ben voi cho vua lay. */
 const READING_ROW_SET = new Set(READING_ROW_CODES);
 const READ_SIT_MS = 120000;            /* v0.1.44r2 (#79): 2-min TOTAL-TURN clock — a reader fades at bowStart + 120 s (bow + draw + read). The fortune BOARD hold (FORTUNE_HOLD_MS) is still 120 s from the draw, decoupled. */
 let queueShiftCount = 0;               /* v0.1.41: KEPT at 0 — the seat-shift queue (queueShift) was REMOVED by #75 ITEM B; the field stays in demoState() for compatibility. */
@@ -4599,7 +4593,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.47 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats, pool 48 names\n' +
+      'v0.1.48 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats, pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
