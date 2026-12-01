@@ -1424,11 +1424,12 @@ async function walkOutActor(actor) {
    (a) the FIRST EMPTY seat in QUEUE_CHAIN order (scan from the head
    — tryBestSeat) — sit immediately, no yielding, no waiting. This is
    the end of the queue, right after the last seated person: a new
-   guest never cuts in and never waits. The chain is ordered by camera
-   visibility (inner column first, outer/gold-rim last), so the first
-   empty seat is also the clearest seat still free.
+   guest never cuts in and never waits. The chain is ordered ROW-major
+   from the altar down, carpet outward to both sides (v0.1.47,
+   Anita's settled rule), so the first empty seat is also the
+   clearest seat still free.
    (b) if the room is full, yield the fake at the END of the chain
-   (least visible, G39 — scan QUEUE_CHAIN from the tail) — the
+   (door-end tail, G39 — scan QUEUE_CHAIN from the tail) — the
    reverse of the v0.1.44 round-1 nearest-altar scan (headFakeSeat
    and nearestEmptySeat are DELETED).
    (c) only when truly stuck (no empty seat AND no yieldable fake),
@@ -1504,11 +1505,13 @@ function convertEligible(seat) {
   if (ambientActorName === a.name) return false;
   return true;
 }
-/* v0.1.46 (Trang's front-seat promotion rule, 2026-11-28 21:54-21:56):
+/* v0.1.46 (Trang's front-seat promotion rule, 2026-11-28 21:54-21:56),
+   order updated v0.1.47 (Anita's row-major rule, 30 Nov 2026):
    a joining guest takes the FRONT-MOST free left-wing seat at that
-   instant — LEFT_WING_ORDER INCLUDING G01 (her "G02" = the next
-   QUEUE_CHAIN seat after G01 = code G04; her positions are queue
-   positions, not code numbers). NEVER displace the person who is
+   instant — LEFT_WING_ORDER INCLUDING G01 (in v0.1.47 her "G02" =
+   the next QUEUE_CHAIN seat after G01 = code G02 exactly; in
+   v0.1.46 the same phrase mapped to code G04 — the chain order
+   changed, the rule did not). NEVER displace the person who is
    about to go up: while the demo is live, the head seat's occupant
    IS the next performer (demoHeadPerformerSeat), so that seat is
    skipped and the guest takes the next free seat instead — then
@@ -2288,43 +2291,60 @@ function demoEligibleActor(seat) {
    OWN FIFO (Trang 2026-11-22 12:43); v0.1.43: readers stay put when
    a reader ahead fades out — the seated glide is deleted (Trang
    2026-11-26: it read as a figure sliding sideways).
-   QUEUE_CHAIN is the advance order, head first — v0.1.44r2 (#79,
-   Anita's 3-tier camera-visibility policy via Claude comment
-   7235597691 + updated plan file): the chain is ordered by VISIBILITY
-   on the live camera, NOT by distance to the altar and NOT serpentine:
-   inner column (x=3, inside the 9x16 live frame) left bank top->down
-   then right bank top->down, then middle column (x=5) the same, then
-   outer column (x=7, gold-rimmed, hidden) the same. A new guest takes
-   the FIRST EMPTY seat in this order (the end of the queue, right
-   after the last seated person — never cutting in); when the room is
-   full, the fake at the END of the chain (least visible, G39) yields.
-   The old serpentine order and the nearest-altar rule are SUPERSEDED
-   (the plan file's fault-3 "Kiểm chứng" paragraph still says
-   "argmin distance to altar" — STALE, see KODA_GHI_CHU §4).
+   QUEUE_CHAIN is the advance order, head first — v0.1.47 (#79,
+   Anita's settled rule, restated 30 Nov 2026, comments 7279559453 +
+   7280332827): seats fill FROM THE ALTAR DOWN, FROM THE CARPET
+   OUTWARD TO BOTH SIDES, by camera visibility — ROW by row. Fill
+   the top row across both wings (carpet side first within the row),
+   then the next row down: row 1 G01,G02,G03,G22,G23,G24, row 2
+   G04,G05,G06,G25,G26,G27, and so on to row 6. The column-major
+   order of v0.1.44–v0.1.46 (inner column top->down, then middle,
+   then outer) is SUPERSEDED: it left both outer flanks empty while
+   the centre packed, so the hall read hollow on both sides of the
+   wide live frame, and the queue name order read scattered across
+   the visual field (the neighbour beside name #1 was #13). With
+   row-major, seats fill evenly row by row — no wholly empty visible
+   flank or row while the centre is packed; any seats left empty
+   gather at the door end; the name order reads in sequence across
+   each row from the altar down; and refill/new names enter at the
+   door-end tail of the chain (G39, row 6 right outer), never
+   mid-frame. A new guest takes the FIRST EMPTY seat in this order
+   (the end of the queue, right after the last seated person —
+   never cutting in); when the room is full, the fake at the END of
+   the chain (G39, the door-end tail) yields. The old serpentine
+   order and the nearest-altar rule are SUPERSEDED (the plan file's
+   fault-3 "Kiểm chứng" paragraph still says "argmin distance to
+   altar" — STALE, see KODA_GHI_CHU §4).
    Row 7 (z=9.0) is NOT
    in the chain — it is the READING ROW (Trang's decision, see below),
    empty by default.
    The queue PUMP (queuePump, every demoTick) only refills an empty
    chain seat by discreet fade-in; the advance itself happens in
    queueAdvanceNames when a performer vacates their seat. */
-const QUEUE_CHAIN = ['G01','G04','G07','G10','G13','G16','G22','G25','G28','G31','G34','G37','G02','G05','G08','G11','G14','G17','G23','G26','G29','G32','G35','G38','G03','G06','G09','G12','G15','G18','G24','G27','G30','G33','G36','G39'];
+const QUEUE_CHAIN = ['G01','G02','G03','G22','G23','G24','G04','G05','G06','G25','G26','G27','G07','G08','G09','G28','G29','G30','G10','G11','G12','G31','G32','G33','G13','G14','G15','G34','G35','G36','G16','G17','G18','G37','G38','G39'];
 const QUEUE_HEAD_CODE = 'G01';
 const QUEUE_TAIL_CODE = 'G39';
-/* v0.1.46 (#79 — Trang's front-seat promotion rule, 2026-11-28
-   21:54-21:56, superseding v0.1.45's static order): REAL-GUEST SEAT
-   CONVERSION, LEFT WING ONLY. When a real guest joins they take over
-   a fake body seated in the FRONT rows of the LEFT wing (the G01 /
-   Minh Ân side, camera-left) instead of walking in with their own
-   body to the tail. Conversion order = the front seats in QUEUE_CHAIN
-   visibility order, INCLUDING the head seat G01: the guest takes the
-   front-most free seat at join time (G01 if free, else the next in
-   line). The RIGHT wing NEVER converts (100% demo; phase 2 only on
-   Anita's later word, comment 7238187070). The "about to go up"
-   guard lives in convertCandidate (demoNextPerformerSeat): while
-   the demo is live the next performer is never displaced — the
-   guest takes the next seat and advances into the head seat with
-   the promotion flow when the front person goes up. */
-const LEFT_WING_ORDER = ['G01','G04','G07','G10','G13','G16','G02','G05','G08','G11','G14','G17','G03','G06','G09','G12','G15','G18'];
+/* v0.1.47 (#79 — Anita's settled row-major rule, 30 Nov 2026,
+   comments 7279559453 + 7280332827, superseding v0.1.46's
+   column-major order): REAL-GUEST SEAT CONVERSION, LEFT WING ONLY.
+   When a real guest joins they take over a fake body seated in the
+   FRONT rows of the LEFT wing (the G01 / Minh Ân side, camera-left)
+   instead of walking in with their own body to the tail. Conversion
+   order = the left-wing seats in QUEUE_CHAIN order, INCLUDING the
+   head seat G01: the guest takes the front-most free seat at join
+   time (G01 if free, else the next in line). NOTE: making the chain
+   row-major CHANGED this order — v0.1.46 was G01,G04,G07,... (the
+   inner column top->down); v0.1.47 is G01,G02,G03,... (row-major,
+   so Trang's "G02 = the next person after G01" now maps to code
+   G02 exactly, not G04). Head is still G01, then the next in queue,
+   per Anita's ruling. The RIGHT wing NEVER converts (100% demo;
+   phase 2 only on Anita's later word, comment 7238187070). The
+   "about to go up" guard lives in convertCandidate
+   (demoNextPerformerSeat): while the demo is live the next performer
+   is never displaced — the guest takes the next seat and advances
+   into the head seat with the promotion flow when the front person
+   goes up. */
+const LEFT_WING_ORDER = ['G01','G02','G03','G04','G05','G06','G07','G08','G09','G10','G11','G12','G13','G14','G15','G16','G17','G18'];
 /* v0.1.38 (Trang, 2026-11-21 22:27): READING ROW — row 7 (z=9.0, the
    farthest row, nearest the outer edge of the camera frame), EMPTY BY
    DEFAULT and reserved for readers. After drawing, a performer goes
@@ -4579,7 +4599,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.46 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats, pool 48 names\n' +
+      'v0.1.47 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats, pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
