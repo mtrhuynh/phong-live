@@ -61,8 +61,8 @@
       <button id="btnCamWide">cameraToanCanh</button>
       <button id="btnCamZone">cameraVungPhat</button>
       <button id="btnFrame" class="alt">khungPhat — Khung phát 9:16</button>
-      <button id="btnBoard" class="alt">bangThongBao — Bảng thông báo</button>
-      <button id="btnBoardReset" class="alt">datLaiBang — Đặt lại vị trí bảng</button>
+      <button id="btnBoard" class="alt">bangThongBao — Bảng thông báo CŨ</button>
+      <button id="btnBoardReset" class="alt">datLaiBang — Đặt lại bảng thông báo cũ</button>
     </div>
     <p style="font-size:12.5px;color:#cbb27f;margin:10px 0 0">Luồng lạy → xin xăm: chọn tên phật tử → <b>raLay</b> (đi trục giữa, lạy 3 lạy, đứng chờ) → <b>xinXam</b> (chỉ bấm được khi đúng người đó đang chờ; xin xong người tự về ghế) hoặc <b>veCho</b> (về ghế không xin). Bấm sai lúc thì trang phát trả lỗi, lỗi hiện ở log bên dưới.</p>
 
@@ -104,6 +104,52 @@
     </div>
     <div id="dpProgNow" style="margin-top:10px;background:#170f08;border:1px solid #55401c;border-radius:8px;padding:10px;font-size:13px;min-height:36px">Chương trình: tắt.</div>
     <div id="dpNow" style="margin-top:10px;background:#170f08;border:1px solid #55401c;border-radius:8px;padding:10px;font-size:13px;min-height:36px">Đài phát đang tắt.</div>
+
+    <!-- v0.1.60 (C) Demo bật/tắt -->
+    <hr style="border:0;border-top:1px solid #55401c;margin:16px 0 4px">
+    <h3 style="font-size:14px;color:#f5c95e;margin:6px 0 2px">🎭 Vòng diễn tự động</h3>
+    <p style="font-size:12.5px;color:#cbb27f;margin:0 0 8px">Tắt khi có khách thật vào live để người-giả ngừng ra lạy/xin xăm tự động. Đám đông vẫn ngồi đủ.</p>
+    <div class="grid"><button id="btnDemoToggle">Demo tự động: …</button></div>
+
+    <!-- v0.1.60 (B) Nhạc nền độc lập -->
+    <hr style="border:0;border-top:1px solid #55401c;margin:16px 0 4px">
+    <h3 style="font-size:14px;color:#f5c95e;margin:6px 0 2px">🎵 Nhạc nền (độc lập Đài Phát)</h3>
+    <p style="font-size:12.5px;color:#cbb27f;margin:0 0 8px">Nhạc nền riêng cho buổi live. Lưu ý: nên TẮT Đài Phát khi bật nhạc nền này để khỏi chồng 2 nguồn nhạc.</p>
+    <div class="grid">
+      <button id="btnNnOn">▶ Phát nhạc nền</button>
+      <button id="btnNnOff" class="alt">⏹ Dừng</button>
+      <button id="btnNnNext" class="alt">⏭ Qua bài</button>
+    </div>
+    <label for="nnPick">Chọn bài</label>
+    <select id="nnPick" style="width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #7a5a22;background:#170f08;color:#ffe9b8;font-size:14px">
+      <option value="0">Nhạc thiền</option>
+      <option value="1">Meditation Karma</option>
+      <option value="2">Yoga</option>
+      <option value="3">Serenity</option>
+      <option value="4">Relaxation</option>
+      <option value="5">Healing Sleep</option>
+      <option value="6">Moonlight</option>
+    </select>
+    <label for="nnVol">Âm lượng nhạc nền</label>
+    <input type="range" id="nnVol" min="0" max="100" value="55" style="width:100%">
+    <div id="nnNow" style="margin-top:8px;background:#170f08;border:1px solid #55401c;border-radius:8px;padding:10px;font-size:13px;min-height:30px">Nhạc nền: tắt.</div>
+
+    <!-- v0.1.60 (D) Dòng chạy marquee -->
+    <hr style="border:0;border-top:1px solid #55401c;margin:16px 0 4px">
+    <h3 style="font-size:14px;color:#f5c95e;margin:6px 0 2px">📜 Dòng chữ chạy</h3>
+    <p style="font-size:12.5px;color:#cbb27f;margin:0 0 8px">Gõ nội dung mới rồi bấm Áp dụng — phòng đổi ngay, không cần deploy lại. (≤ 500 ký tự)</p>
+    <textarea id="mqText" rows="4" maxlength="500" style="width:100%;box-sizing:border-box;padding:9px 10px;border-radius:8px;border:1px solid #7a5a22;background:#170f08;color:#ffe9b8;font-size:14px;resize:vertical"></textarea>
+    <div class="grid">
+      <button id="btnMqApply">✔ Áp dụng chữ</button>
+      <button id="btnMqToggle" class="alt">Ẩn / hiện dòng chạy</button>
+    </div>
+    <label for="mqSpeed">Tốc độ chạy</label>
+    <input type="range" id="mqSpeed" min="4" max="60" value="28" style="width:100%">
+
+    <!-- v0.1.60 (A) Mã phòng (khóa kênh lệnh) -->
+    <hr style="border:0;border-top:1px solid #55401c;margin:16px 0 4px">
+    <label for="opKey">🔒 Mã phòng (nếu phòng mở bằng <b>?opkey=…</b>)</label>
+    <input type="text" id="opKey" placeholder="để trống nếu phòng không đặt mã" autocomplete="off">
     <div id="sbStatus" style="margin-top:10px;background:#170f08;border:1px solid #55401c;border-radius:8px;padding:10px;font-size:13px">📡 Kênh điều khiển: BroadcastChannel (cùng máy). Supabase: đang kết nối…</div>
     <label class="chk"><input type="checkbox" id="bcMode"> Gửi lệnh qua BroadcastChannel (điều khiển tab phát sóng riêng đang mở)</label>
     <label class="chk"><input type="checkbox" id="sbMode"> Gửi lệnh qua Supabase (điều khiển điện thoại từ xa — phòng mở ở máy khác, v0.1.27)</label>
@@ -218,9 +264,19 @@ function dpShowProgram(s) { /* v0.1.28 (#39): progress line for the custom progr
     if (rs) rs.value = String(p.repeats);
   }
 }
+let mqPrefilled = false;
+function dpShowExtra(s) {
+  /* v0.1.60: phản ánh demo / nhạc nền / dòng chạy từ state phòng */
+  if (typeof s.demo === 'boolean') setDemoBtn(s.demo);
+  const nn = s.nhacNen, nnEl = document.getElementById('nnNow');
+  if (nn && nnEl) nnEl.textContent = nn.on ? ('🎵 Nhạc nền: ' + nn.bai + ' — âm lượng ' + nn.amLuong) : 'Nhạc nền: tắt.';
+  if (nn) { const p = document.getElementById('nnPick'), v = document.getElementById('nnVol'); if (p && document.activeElement !== p) p.value = String(nn.idx); if (v && document.activeElement !== v) v.value = String(nn.amLuong); }
+  if (s.marquee && !mqPrefilled) { const t = document.getElementById('mqText'); if (t && !t.value) t.value = s.marquee.text || ''; mqPrefilled = true; const sp = document.getElementById('mqSpeed'); if (sp) sp.value = String(Math.round((s.marquee.speed || 0.028) * 1000)); }
+}
 function dpShowState(s) {
   if (!s) return;
   dpShowProgram(s);
+  dpShowExtra(s);
   if (!s.on) { dpNowEl.textContent = 'Đài phát đang tắt.'; return; }
   const gapMin = Math.round(s.gap / 60 * 10) / 10;
   if (s.playingTitle) dpNowEl.textContent = '🔊 Đang đọc: ' + s.playingTitle.replace(/-/g, ' ') + ' (' + (KIND_VN[s.playingKind] || s.playingKind) + ') — nhạc nền đã nhỏ xuống. Nghỉ giữa các đoạn: ' + gapMin + ' phút.';
@@ -313,7 +369,7 @@ function sbCall(cmd, args) {
   const res = new Promise((resolve) => {
     pending.set(id, resolve);
     try {
-      plSbChannel.send({ type: 'broadcast', event: 'cmd', payload: { from: PL_CLIENT_ID, cmd, args, id } });
+      plSbChannel.send({ type: 'broadcast', event: 'cmd', payload: { from: PL_CLIENT_ID, cmd, args, id, key: (document.getElementById('opKey') ? document.getElementById('opKey').value.trim() : '') } });
     } catch (e) { pending.delete(id); resolve('(không gửi được qua Supabase)'); return; }
     setTimeout(() => { if (pending.has(id)) { pending.delete(id); resolve('(không có trang phát nào trả lời qua Supabase — kiểm tra phòng có mở không)'); } }, (cmd === 'xinXam' || cmd === 'raLay') ? 60000 : (cmd === 'veCho' ? 45000 : 8000));
   });
@@ -354,6 +410,28 @@ document.getElementById('btnCamZone').onclick = () => call('cameraVungPhat', [])
 document.getElementById('btnFrame').onclick = () => call('khungPhat', []);
 document.getElementById('btnBoard').onclick = () => call('bangThongBao', []);
 document.getElementById('btnBoardReset').onclick = () => call('datLaiBang', []);
+/* v0.1.60 (C) Demo bật/tắt — trạng thái cục bộ, đồng bộ lại từ state nếu có */
+let demoOn = true;
+function setDemoBtn(on) {
+  demoOn = on;
+  const b = document.getElementById('btnDemoToggle');
+  if (!b) return;
+  b.textContent = 'Demo tự động: ' + (on ? 'ĐANG BẬT — bấm để TẮT' : 'ĐÃ TẮT — bấm để BẬT');
+  b.style.background = on ? '#c9a45c' : '#5d4020';
+  b.style.color = on ? '#241708' : '#f0d9a0';
+}
+document.getElementById('btnDemoToggle').onclick = () => { const next = !demoOn; call(next ? 'demoBat' : 'demoTat', []); setDemoBtn(next); };
+setDemoBtn(true);
+/* v0.1.60 (B) Nhạc nền độc lập */
+document.getElementById('btnNnOn').onclick = () => call('nhacNen', [true]);
+document.getElementById('btnNnOff').onclick = () => call('nhacNen', [false]);
+document.getElementById('btnNnNext').onclick = () => call('nhacNenTiep', []);
+document.getElementById('nnPick').onchange = (e) => call('nhacNenBai', [parseInt(e.target.value, 10)]);
+document.getElementById('nnVol').onchange = (e) => call('nhacNenAmLuong', [parseInt(e.target.value, 10)]);
+/* v0.1.60 (D) Dòng chạy */
+document.getElementById('btnMqApply').onclick = () => call('marqueeChu', [document.getElementById('mqText').value]);
+document.getElementById('btnMqToggle').onclick = () => call('marquee', []);
+document.getElementById('mqSpeed').onchange = (e) => call('marqueeTocDo', [parseInt(e.target.value, 10) / 1000]);
 document.getElementById('btnLand').onclick = () => { frame.classList.remove('portrait'); call('cameraToanCanh', []); };
 document.getElementById('btnPort').onclick = () => { frame.classList.add('portrait'); setTimeout(() => call('cameraVungPhat', []), 350); };
 /* v0.1.27: channel mode switches. Supabase mode blanks the preview
