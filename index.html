@@ -960,10 +960,10 @@ function showFortune(que) {
    transparent background), standing on the floor beside the altar. The
    dynamic fortune text is composited onto its blank gold panel in
    drawBoard() above — so each draw shows a different quẻ. */
-const BOARD_PW = 3.6, BOARD_PH = BOARD_PW * BOARD_H / BOARD_W;   /* keep the art's aspect */
+const BOARD_PW = 4.2, BOARD_PH = BOARD_PW * BOARD_H / BOARD_W;   /* v0.1.56 (Anita 22:20): phong to 3.6 -> 4.2 m cho panel vuot han hang ten khach */   /* keep the art's aspect */
 const board = new THREE.Mesh(new THREE.PlaneGeometry(BOARD_PW, BOARD_PH),
   new THREE.MeshBasicMaterial({ map: boardTex, transparent: true, alphaTest: 0.45, side: THREE.DoubleSide, color: 0xe9e3d8 }));
-board.position.set(4.55, BOARD_PH / 2, -7.3); board.rotation.y = -0.42; scene.add(board);
+board.position.set(4.55, BOARD_PH / 2 + 0.35, -7.3);   /* v0.1.56: nang them 0.35 m */ board.rotation.y = -0.42; scene.add(board);
 
 /* ============================================================
    v0.1.51 (Anita 02/12): two broadcast overlays high over the altar,
@@ -4707,7 +4707,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.55 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.56 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
