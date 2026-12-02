@@ -926,17 +926,35 @@ function drawBoard(que) {
   g.drawImage(boardImg, 0, 0, BOARD_W, BOARD_H);
   if (que) {
     const cx = BOARD_W * 0.5;
+    const maxW = BOARD_W * 0.74;
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.save();
     g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 7; g.shadowOffsetY = 2;
-    g.fillStyle = '#f7d27a'; g.font = 'bold 58px Arial, "Helvetica Neue", sans-serif';   /* v0.1.57: chu que TO ra, chia 2 phan theo vach vang (Anita) */
-    g.fillText('Quẻ số: ' + que[0], cx, BOARD_H * 0.268);
+    /* v0.1.59 (Anita): dong 1 = "Que so: <n> (<hang>)" o phan tren cua panel;
+       ten que nam RIENG o phan duoi, chu to; khong vua thi xuong 2 dong. */
+    let fs1 = 52; g.font = 'bold ' + fs1 + 'px Arial, "Helvetica Neue", sans-serif';
+    const line1 = 'Quẻ số: ' + que[0] + ' (' + (que[2] || '') + ')';
+    while (g.measureText(line1).width > maxW && fs1 > 34) { fs1 -= 2; g.font = 'bold ' + fs1 + 'px Arial, "Helvetica Neue", sans-serif'; }
+    g.fillStyle = '#f7d27a';
+    g.fillText(line1, cx, BOARD_H * 0.268);
     const nm = String(que[1] || '');
-    g.font = 'bold ' + (nm.length > 16 ? 52 : 62) + 'px Arial, "Helvetica Neue", sans-serif';
     g.fillStyle = '#ffe7c2';
-    g.fillText(nm, cx, BOARD_H * 0.372);
-    g.font = '42px Arial, "Helvetica Neue", sans-serif'; g.fillStyle = '#e4c98a';
-    g.fillText(String(que[2] || ''), cx, BOARD_H * 0.438);
+    let fs = 64; g.font = 'bold ' + fs + 'px Arial, "Helvetica Neue", sans-serif';
+    while (g.measureText(nm).width > maxW && fs > 54) { fs -= 2; g.font = 'bold ' + fs + 'px Arial, "Helvetica Neue", sans-serif'; }
+    if (g.measureText(nm).width <= maxW) {
+      g.fillText(nm, cx, BOARD_H * 0.403);
+    } else {
+      const words = nm.split(' ');
+      let best = null;
+      for (let i = 1; i < words.length; i++) {
+        const a = words.slice(0, i).join(' '), b = words.slice(i).join(' ');
+        const w = Math.max(g.measureText(a).width, g.measureText(b).width);
+        if (!best || w < best.w) best = { a: a, b: b, w: w };
+      }
+      let fs2 = 52; g.font = 'bold ' + fs2 + 'px Arial, "Helvetica Neue", sans-serif';
+      while (best && Math.max(g.measureText(best.a).width, g.measureText(best.b).width) > maxW && fs2 > 30) { fs2 -= 2; g.font = 'bold ' + fs2 + 'px Arial, "Helvetica Neue", sans-serif'; }
+      if (best) { g.fillText(best.a, cx, BOARD_H * 0.370); g.fillText(best.b, cx, BOARD_H * 0.436); }
+    }
     g.restore();
   }
   boardTex.needsUpdate = true;
@@ -1019,7 +1037,7 @@ let marqueeTex = null;
   tex.repeat.x = BW * H / (BH * textW);             /* one unit kept undistorted */
   const strip = new THREE.Mesh(new THREE.PlaneGeometry(BW, BH),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-  strip.position.set(0, 7.98, -14.26); strip.renderOrder = 4;   /* v0.1.57: chay PHIA SAU bang ten */ scene.add(strip);
+  strip.position.set(0, 7.66, -14.26);   /* v0.1.59: keo dai chu chay xuong 0.32 (Anita) */ strip.renderOrder = 4;   /* v0.1.57: chay PHIA SAU bang ten */ scene.add(strip);
   marqueeTex = tex;
 })();
 
@@ -4707,7 +4725,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.58 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.59 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
