@@ -929,14 +929,14 @@ function drawBoard(que) {
     g.textAlign = 'center'; g.textBaseline = 'middle';
     g.save();
     g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = 7; g.shadowOffsetY = 2;
-    g.fillStyle = '#f7d27a'; g.font = 'bold 34px Arial, "Helvetica Neue", sans-serif';
-    g.fillText('Quẻ số: ' + que[0], cx, BOARD_H * 0.363);
+    g.fillStyle = '#f7d27a'; g.font = 'bold 58px Arial, "Helvetica Neue", sans-serif';   /* v0.1.57: chu que TO ra, chia 2 phan theo vach vang (Anita) */
+    g.fillText('Quẻ số: ' + que[0], cx, BOARD_H * 0.268);
     const nm = String(que[1] || '');
-    g.font = 'bold ' + (nm.length > 16 ? 33 : 40) + 'px Arial, "Helvetica Neue", sans-serif';
+    g.font = 'bold ' + (nm.length > 16 ? 52 : 62) + 'px Arial, "Helvetica Neue", sans-serif';
     g.fillStyle = '#ffe7c2';
-    g.fillText(nm, cx, BOARD_H * 0.401);
-    g.font = '28px Arial, "Helvetica Neue", sans-serif'; g.fillStyle = '#e4c98a';
-    g.fillText(String(que[2] || ''), cx, BOARD_H * 0.440);
+    g.fillText(nm, cx, BOARD_H * 0.372);
+    g.font = '42px Arial, "Helvetica Neue", sans-serif'; g.fillStyle = '#e4c98a';
+    g.fillText(String(que[2] || ''), cx, BOARD_H * 0.438);
     g.restore();
   }
   boardTex.needsUpdate = true;
@@ -988,7 +988,7 @@ const PLAQUE_IMG_SRC = 'data:image/webp;base64,UklGRpgrAQBXRUJQVlA4WAoAAAAQAAAAP
   const PW = 5.2, PH = PW * H / W;
   const plaque = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-  plaque.position.set(0, 8.95, -14.2); plaque.renderOrder = 5; scene.add(plaque);
+  plaque.position.set(0, 8.62, -14.2);   /* v0.1.57: ha xuong 0.33 — ban truoc dinh bang bi khung 9:16 cat mat phan tren (Anita) */ plaque.renderOrder = 5; scene.add(plaque);
 })();
 
 /* (B) --- running text line (marquee) over a dark strip --- */
@@ -996,9 +996,9 @@ const MARQUEE_TEXT = 'Nếu bạn cần ai đó ở bên cạnh, có mình ngồ
 const MARQUEE_SPEED = 0.028;   /* texture repeats per second (gentle drift) */
 let marqueeTex = null;
 (function buildMarquee() {
-  const H = 200;
+  const H = 260;
   const tmp = document.createElement('canvas').getContext('2d');
-  const font = 'bold 108px Arial, "Helvetica Neue", sans-serif';   /* v0.1.53: chu NHO lai (~0.22m) de chay nhu bang dien tu, khong con to dung het khung */
+  const font = 'bold 162px Arial, "Helvetica Neue", sans-serif';   /* v0.1.57: chu chay to x1.5 (Anita) */   /* v0.1.53: chu NHO lai (~0.22m) de chay nhu bang dien tu, khong con to dung het khung */
   tmp.font = font;
   const sep = '      ✦      ';
   const unit = MARQUEE_TEXT + sep;
@@ -1015,11 +1015,11 @@ let marqueeTex = null;
   g.fillText(unit, 0, H / 2 + 4);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
-  const BW = 11.4, BH = 0.48;                       /* full 9:16 width (±5.7); slim ticker */
+  const BW = 11.4, BH = 0.68;   /* v0.1.57: dai chu cao theo co chu moi */                       /* full 9:16 width (±5.7); slim ticker */
   tex.repeat.x = BW * H / (BH * textW);             /* one unit kept undistorted */
   const strip = new THREE.Mesh(new THREE.PlaneGeometry(BW, BH),
     new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-  strip.position.set(0, 7.95, -14.18); strip.renderOrder = 5; scene.add(strip);
+  strip.position.set(0, 7.98, -14.26); strip.renderOrder = 4;   /* v0.1.57: chay PHIA SAU bang ten */ scene.add(strip);
   marqueeTex = tex;
 })();
 
@@ -4707,7 +4707,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.56 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.57 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
