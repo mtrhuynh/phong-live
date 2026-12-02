@@ -184,6 +184,12 @@ const boardMain = document.getElementById('boardMain');
 const boardPill = document.getElementById('boardPill');
 const boardTicker = document.getElementById('boardTicker');
 const boardGreet = document.getElementById('boardGreet');
+/* v0.1.52 fix: the .plboard base class is display:none (the two old
+   boards are switched on inside applySize). The ticker and greeting
+   are not in that loop, so switch them on here — opacity does the
+   fading, display stays block (the greeting hides itself at the end). */
+boardTicker.style.display = 'block';
+boardGreet.style.display = 'block';
 function stageRect() {
   if (!streamFrame) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
   let h = innerHeight, w = Math.round(h * 9 / 16);
@@ -4669,7 +4675,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.51 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.52 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
