@@ -30,6 +30,11 @@
   .plboard .pb-title { color:#f5c95e; font-weight:700; letter-spacing:.4px; }
   .plboard .pb-sub { color:#cbb27f; font-style:italic; }
   .plboard b { color:#fff2cf; }
+  /* v0.1.51 (Anita + Claude, 2/12): the whisper lines above the hall and
+     the one-time entry greeting. Same board styling, no pointer events. */
+  #boardTicker { text-align:center; opacity:0; transition:opacity 1.1s ease; pointer-events:none; z-index:41; }
+  #boardGreet { text-align:center; opacity:0; transition:opacity 1.4s ease; pointer-events:none; z-index:42; line-height:1.7; }
+  #boardGreet .gr-line { display:block; }
   /* v0.1.19: the board is draggable by its body and resizable from the
      corner grip; the text wraps on its own as the board narrows. */
   #boardMain { cursor:move; user-select:none; -webkit-user-select:none; touch-action:none; }
@@ -71,6 +76,14 @@
   <div class="pb-grip">⤡</div>
 </div>
 <div id="boardPill" class="plboard">Gõ <b>"Adidaphat"</b> để vào phòng</div>
+<div id="boardTicker" class="plboard"></div>
+<div id="boardGreet" class="plboard">
+  <span class="gr-line">Nếu bạn cần ai đó ở bên cạnh, có mình ngồi đây với bạn.</span>
+  <span class="gr-line">Ngồi bao lâu cũng được, khi nào thấy nhẹ thì về.</span>
+  <span class="gr-line">Bạn không cần nói gì, ngồi thôi cũng được.</span>
+  <span class="gr-line">Ở đây không ai hỏi bạn đang làm nghề gì.</span>
+  <span class="gr-line">Chuyện ngày mai để ngày mai tính.</span>
+</div>
 
 <script src="xam-data.js"></script>
 <!-- v0.1.27 (#29 cross-device): Supabase JS client (UMD global
@@ -169,6 +182,8 @@ try {
 } catch (e) {}
 const boardMain = document.getElementById('boardMain');
 const boardPill = document.getElementById('boardPill');
+const boardTicker = document.getElementById('boardTicker');
+const boardGreet = document.getElementById('boardGreet');
 function stageRect() {
   if (!streamFrame) return { x: 0, y: 0, w: innerWidth, h: innerHeight };
   let h = innerHeight, w = Math.round(h * 9 / 16);
@@ -193,6 +208,18 @@ function applySize() {
   else { boardMain.style.width = ''; boardMain.style.maxWidth = Math.round(r.w * 0.62) + 'px'; }
   placeBoard(boardMain, boardPos, r.x + pad, r.y + pad, r, pad);
   placeBoard(boardPill, boardPillPos, null, r.y + Math.round(r.h * 0.36), r, pad);
+  /* v0.1.51: whisper strip top-centre of the stage; greeting centred
+     in the upper hall. Both ride the stage rect like the boards. */
+  boardTicker.style.fontSize = fs + 'px';
+  boardTicker.style.left = (r.x + Math.round(r.w / 2)) + 'px';
+  boardTicker.style.transform = 'translateX(-50%)';
+  boardTicker.style.top = (r.y + Math.round(r.h * 0.03)) + 'px';
+  boardTicker.style.maxWidth = Math.round(r.w * 0.9) + 'px';
+  boardGreet.style.fontSize = fs + 'px';
+  boardGreet.style.left = (r.x + Math.round(r.w / 2)) + 'px';
+  boardGreet.style.transform = 'translateX(-50%)';
+  boardGreet.style.top = (r.y + Math.round(r.h * 0.30)) + 'px';
+  boardGreet.style.width = Math.round(r.w * 0.8) + 'px';
   if (typeof dpPlaceBar === 'function') dpPlaceBar(); /* v0.1.25: local Dai Phat toggle, letterbox only */
 }
 /* Position one board inside the stage: saved fraction if the operator
@@ -227,6 +254,46 @@ function setBangThongBao(on) {
   applySize();
   return { ok: true, bangThongBao: boardOn };
 }
+/* v0.1.51 (Anita + Claude, 2/12): whisper lines above the hall — rotate
+   very slowly (each line stands ~9 s), the anchor line opens and closes
+   every round, and a blank rest sits between rounds. NO people count
+   anywhere (Anita's ruling: a new room never announces it is empty). */
+const TICKER_LINES = [
+  'Có mình ngồi đây với bạn',
+  'Ngồi bao lâu cũng được',
+  'Không cần nói gì',
+  'Ở đây không ai hỏi bạn đang làm nghề gì',
+  'Chuyện ngày mai để ngày mai tính',
+  'Có mình ngồi đây với bạn'
+];
+let tickerStep = 0;
+function tickerCycle() {
+  if (tickerStep < TICKER_LINES.length) {
+    boardTicker.textContent = TICKER_LINES[tickerStep];
+    boardTicker.style.opacity = '1';
+    tickerStep++;
+    setTimeout(() => { boardTicker.style.opacity = '0'; setTimeout(tickerCycle, 1300); }, 9000);
+  } else {
+    tickerStep = 0;
+    setTimeout(tickerCycle, 7000); /* blank rest between rounds */
+  }
+}
+setTimeout(tickerCycle, 2500);
+/* v0.1.51: the entry greeting — shown ONCE when the room opens (after
+   the loading veil lifts), held ~22 s so it can be read slowly, then it
+   fades and never returns this session. Text is Anita's own paragraph
+   with Claude's single edit (drop "sẽ" in the first sentence). */
+let greetShown = false;
+const greetWatcher = setInterval(() => {
+  const ld = document.getElementById('loading');
+  if (!greetShown && ld && ld.classList.contains('done')) {
+    greetShown = true;
+    clearInterval(greetWatcher);
+    boardGreet.style.opacity = '1';
+    setTimeout(() => { boardGreet.style.opacity = '0'; }, 22000);
+    setTimeout(() => { boardGreet.style.display = 'none'; }, 24000);
+  }
+}, 600);
 /* v0.1.19 (Anita): drag the board by its body to anywhere in the stage;
    drag the corner grip to narrow it and the text wraps by itself.
    Layout is stored as stage fractions so it survives window resizes. */
@@ -4602,7 +4669,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.50 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.51 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
