@@ -941,31 +941,36 @@ drawStick.position.set(0, XAM_ANCHOR.tableTopY + 0.6, 0); drawStick.visible = fa
    3.72 x 2.44 m, face 3.4 x 2.12 m, legs 2 m tall. Text will be added
    later; the 640x400 canvas is unchanged for now, so the motif/text
    will look softer at 2x. */
-const boardCanvas = document.createElement('canvas'); boardCanvas.width = 640; boardCanvas.height = 400;
-let boardLines = ['Xin Xăm']; /* v0.1.38: the lines currently drawn on the fortune board (test hook — proves "Số xăm:" / no "No." without OCR) */
+const boardCanvas = document.createElement('canvas'); boardCanvas.width = 1024; boardCanvas.height = 760;
+let boardLines = ['XIN QUẺ AN YÊN']; /* v0.1.38: the lines currently drawn on the fortune board (test hook — proves "Số xăm:" / no "No." without OCR). v0.1.53: title is the artwork's own. */
 const boardTex = new THREE.CanvasTexture(boardCanvas); boardTex.colorSpace = THREE.SRGBColorSpace;
+/* v0.1.53 (Anita + Claude, 2/12): the fortune board face is now the
+   wooden "XIN QUẺ AN YÊN" artwork (bang-an-yen.png, transparent PNG
+   cropped to the panel). The result lines are drawn into the blank
+   middle of the panel, under the divider lotus, above the pink lotus.
+   Public board still shows ONLY number + name + rank (Anita's law). */
+const boardArt = new Image();
+let boardQue = null;
+boardArt.onload = () => drawBoard(boardQue);
+boardArt.src = 'bang-an-yen.png';
 function drawBoard(que) {
+  boardQue = que;
   const g = boardCanvas.getContext('2d');
-  g.fillStyle = '#241407'; g.fillRect(0, 0, 640, 400);
-  g.strokeStyle = '#e8b64c'; g.lineWidth = 10; g.strokeRect(14, 14, 612, 372);
-  g.textAlign = 'center';
-  g.fillStyle = '#f5c95e'; g.font = 'bold 46px Arial, sans-serif';
-  g.fillText('Xin Xăm', 320, 62);
-  boardLines = que ? ['Xin Xăm', 'Số xăm: ' + que[0], que[1], que[2]] : ['Xin Xăm'];
-  if (!que) {
-    g.fillStyle = 'rgba(232,182,76,.75)'; g.font = '120px serif';
-    g.fillText('🪷', 320, 260);
-  } else {
-    g.fillStyle = '#f5c95e';
-    g.font = 'bold 58px Arial, sans-serif';
-    g.fillText('Số xăm: ' + que[0], 320, 140);
-    g.font = 'bold ' + (que[1].length > 16 ? 40 : 50) + 'px Arial, sans-serif';
-    g.fillStyle = '#f0d9a0';
-    g.fillText(que[1], 320, 215);
-    g.font = '38px Arial, sans-serif'; g.fillStyle = '#d9b45c';
-    g.fillText(que[2], 320, 285);
-    g.font = '30px Arial, sans-serif'; g.fillStyle = 'rgba(240,217,160,.75)';
-    g.fillText('🪷', 320, 350);
+  g.fillStyle = '#241407'; g.fillRect(0, 0, 1024, 760);
+  if (boardArt.complete && boardArt.naturalWidth) g.drawImage(boardArt, 0, 0, 1024, 760);
+  boardLines = que ? ['XIN QUẺ AN YÊN', 'Số xăm: ' + que[0], que[1], que[2]] : ['XIN QUẺ AN YÊN'];
+  if (que) {
+    g.textAlign = 'center';
+    g.shadowColor = 'rgba(0,0,0,.45)'; g.shadowBlur = 6; g.shadowOffsetY = 2;
+    g.fillStyle = '#ffd977';
+    g.font = 'bold 62px Arial, sans-serif';
+    g.fillText('Số xăm: ' + que[0], 512, 448);
+    g.font = 'bold ' + (que[1].length > 16 ? 46 : 56) + 'px Arial, sans-serif';
+    g.fillStyle = '#ffeec2';
+    g.fillText(que[1], 512, 520);
+    g.font = '40px Arial, sans-serif'; g.fillStyle = '#f0d9a0';
+    g.fillText(que[2], 512, 582);
+    g.shadowColor = 'transparent'; g.shadowBlur = 0; g.shadowOffsetY = 0;
   }
   boardTex.needsUpdate = true;
 }
@@ -985,8 +990,8 @@ function showFortune(que) {
   fortuneClearTimer = setTimeout(() => { drawBoard(null); fortuneClearTimer = null; }, FORTUNE_HOLD_MS);
 }
 const board = new THREE.Group(); board.position.set(4.55, 0, -7.55); board.rotation.y = -0.42; board.scale.setScalar(2); scene.add(board);
-box(1.86, 1.22, 0.1, MAT.woodDark, 0, 1.25, 0, board);
-const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.06),
+box(1.86, 1.42, 0.1, MAT.woodDark, 0, 1.25, 0, board); /* v0.1.53: taller backing for the 4:3 artwork panel */
+const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.262),
   new THREE.MeshStandardMaterial({ map: boardTex, roughness: 0.7 }));
 boardFace.position.set(0, 1.25, 0.06); board.add(boardFace);
 [-0.7, 0.7].forEach((x) => { const leg = box(0.1, 1.0, 0.1, MAT.woodDark, x, 0.32, -0.12, board); leg.rotation.x = 0.3; });
@@ -4675,7 +4680,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.52 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.53 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
