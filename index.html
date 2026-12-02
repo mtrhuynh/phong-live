@@ -1157,7 +1157,7 @@ function drawNameTag(g, W, H, name) {
   g.clearRect(0, 0, W, H);
   g.font = 'bold ' + (name.length > 14 ? 44 : 56) + 'px Arial, "Helvetica Neue", sans-serif';
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.lineWidth = 10; g.strokeStyle = 'rgba(30,16,4,.85)';
+  g.lineWidth = 10; g.strokeStyle = 'rgba(30,16,4,.85)'; g.lineJoin = 'round';   /* v0.1.58: miter mac dinh lam vien chu nhon thanh 'rau' tren dinh chu M/N/A (Anita thay o 'Minh') */
   g.strokeText(name, W / 2, H / 2);
   g.fillStyle = '#ffe9b8'; g.fillText(name, W / 2, H / 2);
 }
@@ -4707,7 +4707,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.57 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.58 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
