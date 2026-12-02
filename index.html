@@ -61,6 +61,8 @@
      render nothing, never in the stage. -->
 <audio id="dpVoice" preload="auto"></audio>
 <audio id="dpBed" preload="auto" loop></audio>
+<!-- v0.1.60 (B): nhạc nền ĐỘC LẬP (tách khỏi Đài Phát) cho bảng điều khiển -->
+<audio id="dpNN" preload="auto" loop></audio>
 <div id="dpBar"><button id="dpBarBtn" class="off">🎙 Bật đài phát</button><span id="dpBarState">Đài phát đang tắt</span></div>
 <div id="boardMain" class="plboard">
   <div class="pb-title">📋 THAM GIA CÙNG PHÒNG</div>
@@ -143,6 +145,10 @@ const controls = new OrbitControls(camera, renderer.domElement);
 /* Orbit is a checking tool only: it stays OFF on the broadcast page and is
    enabled with ?controls=1 (control.html embeds the page that way). */
 controls.enabled = new URLSearchParams(location.search).has('controls');
+/* v0.1.60 (A): mã phòng chống người lạ bắn lệnh. Mở phòng khi live bằng
+   index.html?opkey=MẬT_KHẨU; chỉ lệnh Supabase mang đúng key mới được chạy.
+   Để trống (không mở ?opkey=) thì chạy như cũ — tương thích ngược. */
+const OP_KEY = new URLSearchParams(location.search).get('opkey') || '';
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.maxPolarAngle = Math.PI * 0.58;
@@ -1010,35 +1016,50 @@ const PLAQUE_IMG_SRC = 'data:image/webp;base64,UklGRpgrAQBXRUJQVlA4WAoAAAAQAAAAP
 })();
 
 /* (B) --- running text line (marquee) over a dark strip --- */
-const MARQUEE_TEXT = 'Nếu bạn cần ai đó ở bên cạnh, có mình ngồi đây với bạn.   Ngồi bao lâu cũng được, khi nào thấy nhẹ thì về.   Bạn không cần nói gì, ngồi thôi cũng được.   Ở đây không ai hỏi bạn đang làm nghề gì.   Chuyện ngày mai để ngày mai tính.';
-const MARQUEE_SPEED = 0.028;   /* texture repeats per second (gentle drift) */
-let marqueeTex = null;
-(function buildMarquee() {
-  const H = 260;
+/* v0.1.60 (D): marquee dung lai duoc tu ban dieu khien (marqueeChu/marquee/marqueeTocDo).
+   Text + speed thanh LET; tach buildMarqueeTexture(text) de doi noi dung NONG;
+   giu marqueeStrip de an/hien; noi dung moi luu localStorage, song sot khi tai lai. */
+let MARQUEE_TEXT = 'Nếu bạn cần ai đó ở bên cạnh, có mình ngồi đây với bạn.   Ngồi bao lâu cũng được, khi nào thấy nhẹ thì về.   Bạn không cần nói gì, ngồi thôi cũng được.   Ở đây không ai hỏi bạn đang làm nghề gì.   Chuyện ngày mai để ngày mai tính.';
+let MARQUEE_SPEED = 0.028;   /* texture repeats per second (gentle drift) */
+const MARQUEE_H = 260, MARQUEE_FONT = 'bold 162px Arial, "Helvetica Neue", sans-serif';
+const MARQUEE_BW = 11.4, MARQUEE_BH = 0.68;
+let marqueeTex = null, marqueeStrip = null;
+function buildMarqueeTexture(text) {
+  const H = MARQUEE_H;
   const tmp = document.createElement('canvas').getContext('2d');
-  const font = 'bold 162px Arial, "Helvetica Neue", sans-serif';   /* v0.1.57: chu chay to x1.5 (Anita) */   /* v0.1.53: chu NHO lai (~0.22m) de chay nhu bang dien tu, khong con to dung het khung */
-  tmp.font = font;
+  tmp.font = MARQUEE_FONT;
   const sep = '      ✦      ';
-  const unit = MARQUEE_TEXT + sep;
-  const textW = Math.ceil(tmp.measureText(unit).width);
+  const unit = (text == null ? '' : String(text)) + sep;
+  const textW = Math.max(1, Math.ceil(tmp.measureText(unit).width));
   const c = document.createElement('canvas'); c.width = textW; c.height = H;
   const g = c.getContext('2d');
-  /* dark translucent strip so the words read over the painting */
   g.fillStyle = 'rgba(20,10,4,0.82)'; g.fillRect(0, 0, textW, H);
-  /* thin gold rules top & bottom */
   g.strokeStyle = 'rgba(232,182,76,.55)'; g.lineWidth = 3;
   g.beginPath(); g.moveTo(0, 7); g.lineTo(textW, 7); g.moveTo(0, H - 7); g.lineTo(textW, H - 7); g.stroke();
-  g.font = font; g.textAlign = 'left'; g.textBaseline = 'middle';
+  g.font = MARQUEE_FONT; g.textAlign = 'left'; g.textBaseline = 'middle';
   g.fillStyle = '#f3e4c0';
   g.fillText(unit, 0, H / 2 + 4);
   const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
   tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
-  const BW = 11.4, BH = 0.68;   /* v0.1.57: dai chu cao theo co chu moi */                       /* full 9:16 width (±5.7); slim ticker */
-  tex.repeat.x = BW * H / (BH * textW);             /* one unit kept undistorted */
-  const strip = new THREE.Mesh(new THREE.PlaneGeometry(BW, BH),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
-  strip.position.set(0, 7.66, -14.26);   /* v0.1.59: keo dai chu chay xuong 0.32 (Anita) */ strip.renderOrder = 4;   /* v0.1.57: chay PHIA SAU bang ten */ scene.add(strip);
-  marqueeTex = tex;
+  tex.repeat.x = MARQUEE_BW * H / (MARQUEE_BH * textW);
+  return tex;
+}
+function setMarqueeText(text) {
+  const t = String(text == null ? '' : text).slice(0, 500); /* chặn quá dài -> texture to */
+  MARQUEE_TEXT = t;
+  const old = marqueeTex;
+  marqueeTex = buildMarqueeTexture(t);
+  if (marqueeStrip) marqueeStrip.material.map = marqueeTex;
+  if (old) try { old.dispose(); } catch (e) {}
+  try { localStorage.setItem('phong-live-marquee', t); } catch (e) {}
+  return { ok: true, text: t };
+}
+(function buildMarquee() {
+  try { const sv = localStorage.getItem('phong-live-marquee'); if (sv) MARQUEE_TEXT = sv; } catch (e) {}
+  marqueeTex = buildMarqueeTexture(MARQUEE_TEXT);
+  marqueeStrip = new THREE.Mesh(new THREE.PlaneGeometry(MARQUEE_BW, MARQUEE_BH),
+    new THREE.MeshBasicMaterial({ map: marqueeTex, transparent: true, depthWrite: false }));
+  marqueeStrip.position.set(0, 7.66, -14.26); marqueeStrip.renderOrder = 4; scene.add(marqueeStrip);
 })();
 
 /* Stream zone: the vertical 9:16 broadcast area. Buddha + pedestal, the
@@ -1637,7 +1658,7 @@ function convertEligible(seat) {
    paused (demooff / thienNhom), nobody is about to go up, so the
    head seat is free and the guest takes G01 directly. */
 function demoNextPerformerSeat() {
-  if (DEMO_OFF || deepMeditation) return null;
+  if (!demoEnabled || deepMeditation) return null;
   return demoHeadPerformerSeat();
 }
 function convertCandidate() {
@@ -2296,6 +2317,10 @@ const AMBIENT_MIN_MS = 30 * 1000;      /* body: one gentle move every 30-45 s */
 const AMBIENT_MAX_MS = 45 * 1000;
 const DEMO_TEST = new URLSearchParams(location.search).has('demotest');
 const DEMO_OFF = new URLSearchParams(location.search).has('demooff'); /* test/verify aid: scheduler inert */
+/* v0.1.60 (C): bật/tắt vòng diễn tự động NÓNG từ bảng điều khiển (demoBat/demoTat).
+   Tắt = không cho người-giả ra lạy/xin xăm tự động; đám đông VẪN ngồi đủ (queuePump
+   chỉ phụ thuộc deepMeditation). Khởi tạo theo ?demooff cho tương thích cũ. */
+let demoEnabled = !DEMO_OFF;
 const DEMO_IDLE_TEST_MS = 3000;        /* test only: pipeline starts after 3 s idle */
 const AMBIENT_TEST_MIN_MS = 5000;      /* test only: ambient every 5-8 s */
 const AMBIENT_TEST_MAX_MS = 8000;
@@ -3260,7 +3285,7 @@ function demoStartHeadTurn() {
   demoStartTurn(plan);
 }
 function demoCanPlan() {
-  if (DEMO_OFF || deepMeditation) return false;
+  if (!demoEnabled || deepMeditation) return false;
   if (realWaiters > 0) return false;                 /* v0.1.39: a real guest is waiting for the stage — the stage is theirs */
   if (ambientActorName) return false;                /* v0.1.39: an ambient cycle is standing at a seat */
   const idleMs = DEMO_TEST ? DEMO_IDLE_TEST_MS : DEMO_IDLE_MS;
@@ -3548,7 +3573,7 @@ async function runDemoTurn(plan) {
 /* Test hook: start the pipeline now (the planner then keeps chaining
    while the room stays idle). */
 function runDemo() {
-  if (DEMO_OFF || deepMeditation) return { ok: false, loi: 'tam dung' };
+  if (!demoEnabled || deepMeditation) return { ok: false, loi: 'tam dung' };
   lastGuestActionAt = Date.now() - (DEMO_TEST ? DEMO_IDLE_TEST_MS : DEMO_IDLE_MS);
   demoNextStepOutAt = 0;
   demoStartHeadTurn();
@@ -3626,7 +3651,7 @@ function demoTick() {
   readRowTick(); /* fade out readers whose ~2 min is up */
   readRowPump(); /* v0.1.43: no-op — readers stay put when one fades out (the shift-up glide is removed); the next reader takes the first free seat */
   if (!deepMeditation) queuePump(); /* v0.1.41: the queue advances by NAME (queueAdvanceNames) — the pump only refills an empty seat */
-  if (DEMO_OFF) return; /* scheduler inert (?demooff=1) — no demo turns, no ambient */
+  if (!demoEnabled) return; /* v0.1.60 (C): scheduler inert khi tắt demo (hoặc ?demooff=1) — pump vẫn chạy ở trên */
   if (!deepMeditation) {
     /* v0.1.39: ambient gets FIRST claim on an idle tick. runAmbient sets
        ambientActorName synchronously when it starts (before its first
@@ -3777,7 +3802,21 @@ const DP_BED_SET = [
 ];
 let dpBedIdx = 0, dpBedFails = 0;
 function dpBedCur() { return DP_BED_SET[dpBedIdx % DP_BED_SET.length]; }
-const DP_BED_VOL = 0.55; /* same default as dai-phat.html volMusic 55 */
+let DP_BED_VOL = 0.55; /* v0.1.60 (B): LET để chỉnh âm lượng Đài Phát bed khi cần (giữ mặc định) */
+/* v0.1.60 (B): NHẠC NỀN ĐỘC LẬP — phần tử <audio id="dpNN"> riêng, KHÔNG đụng
+   engine Đài Phát. Phát/dừng/qua bài/âm lượng từ bảng điều khiển. Lưu ý vận hành:
+   khi bật nhạc nền riêng nên TẮT Đài Phát để khỏi chồng 2 nguồn nhạc. */
+const nnEl = document.getElementById('dpNN');
+let nnIdx = 0, nnVol = 55; /* 0..100 */
+if (nnEl) nnEl.loop = true;
+function nnCur() { return DP_BED_SET[nnIdx % DP_BED_SET.length]; }
+function nnApplyVol() { if (nnEl) nnEl.volume = Math.max(0, Math.min(1, nnVol / 100)) * 0.5; }
+async function nnPlay() {
+  if (!nnEl) return false;
+  nnEl.src = nnCur().f; nnApplyVol();
+  try { await nnEl.play(); return true; } catch (e) { return false; }
+}
+function nnState() { return { on: !!(nnEl && !nnEl.paused && nnEl.src), bai: nnCur().t, idx: nnIdx, amLuong: nnVol }; }
 const dp = {
   playlist: [], started: false, audioBlocked: false, paused: false,
   lifeQueue: [], sutraQueue: [], cycleStep: 0, readingsDone: 0,
@@ -4009,6 +4048,10 @@ function dpState() {
       cycle: dp.program.on ? dp.program.cycle : 0,
       finished: dp.program.finished,
     },
+    /* v0.1.60: trạng thái cho bảng điều khiển */
+    nhacNen: nnState(),                                  /* (B) nhạc nền độc lập */
+    demo: demoEnabled,                                   /* (C) vòng diễn tự động */
+    marquee: { on: !!(marqueeStrip && marqueeStrip.visible), speed: MARQUEE_SPEED, text: MARQUEE_TEXT }, /* (D) dòng chạy */
   };
 }
 async function dpPlayItem(item) {
@@ -4389,6 +4432,27 @@ window.PhongLive = {
      so Supabase + BroadcastChannel both carry these commands. */
   daiPhatProgramOn: (pieces, repeats) => dpDaiPhatProgramOn(pieces, repeats),
   daiPhatProgramOff: () => dpDaiPhatProgramOff(),
+  /* v0.1.60 (B): nhạc nền độc lập */
+  nhacNen: async (on) => {
+    const want = (on === undefined) ? !(nnEl && !nnEl.paused) : !!on;
+    if (want) { const ok = await nnPlay(); return Object.assign({ ok }, nnState()); }
+    if (nnEl) nnEl.pause();
+    return Object.assign({ ok: true }, nnState());
+  },
+  nhacNenBai: async (i) => {
+    const n = Math.floor(Number(i));
+    if (Number.isFinite(n) && n >= 0 && n < DP_BED_SET.length) { nnIdx = n; if (nnEl && !nnEl.paused) await nnPlay(); }
+    return Object.assign({ ok: true }, nnState());
+  },
+  nhacNenTiep: async () => { nnIdx = (nnIdx + 1) % DP_BED_SET.length; if (nnEl && !nnEl.paused) await nnPlay(); return Object.assign({ ok: true }, nnState()); },
+  nhacNenAmLuong: (v) => { const n = Math.round(Number(v)); if (Number.isFinite(n)) nnVol = Math.max(0, Math.min(100, n)); nnApplyVol(); return Object.assign({ ok: true }, nnState()); },
+  /* v0.1.60 (C): bật/tắt vòng diễn tự động */
+  demoBat: () => { demoEnabled = true; return { ok: true, demo: true }; },
+  demoTat: () => { demoEnabled = false; return { ok: true, demo: false }; },
+  /* v0.1.60 (D): dòng chạy (marquee) */
+  marqueeChu: (text) => setMarqueeText(text),
+  marquee: (on) => { if (marqueeStrip) marqueeStrip.visible = (on === undefined) ? !marqueeStrip.visible : !!on; return { ok: true, marquee: !!(marqueeStrip && marqueeStrip.visible) }; },
+  marqueeTocDo: (v) => { const n = Number(v); if (Number.isFinite(n)) MARQUEE_SPEED = Math.max(0, Math.min(0.2, n)); return { ok: true, speed: MARQUEE_SPEED }; },
   /* v0.1.39 (#65 fix): positional queue + reading row — test hooks only (no UI).
      __demoNow starts the cycle now; __ambientNow runs one ambient
      cycle now; __demoState reports the scheduler + queue + readers +
@@ -4527,6 +4591,7 @@ function plSbConnect() {
   plSbChannel.on('presence', { event: 'sync' }, () => { plSbSendState(dpState()); });
   plSbChannel.on('broadcast', { event: 'cmd' }, ({ payload }) => {
     if (!payload || payload.from === PL_CLIENT_ID || !payload.cmd) return;
+    if (OP_KEY && payload.key !== OP_KEY) return; /* v0.1.60 (A): sai/thiếu mã phòng -> bỏ qua */
     runCommand(payload.cmd, payload.args).then((result) => {
       try { plSbChannel.send({ type: 'broadcast', event: 'cmd-result', payload: { from: PL_CLIENT_ID, to: payload.from, id: payload.id, result } }); } catch (e) {}
     });
@@ -4725,7 +4790,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.59 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.60 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
