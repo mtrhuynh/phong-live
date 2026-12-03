@@ -149,6 +149,9 @@ controls.enabled = new URLSearchParams(location.search).has('controls');
    index.html?opkey=MẬT_KHẨU; chỉ lệnh Supabase mang đúng key mới được chạy.
    Để trống (không mở ?opkey=) thì chạy như cũ — tương thích ngược. */
 const OP_KEY = new URLSearchParams(location.search).get('opkey') || '';
+/* v0.1.61: doc ma xong thi XOA ?opkey= khoi thanh dia chi — ma chi con trong bo nho
+   cua phien nay, luc phat song khong lo ma tren thanh dia chi hay anh chup man hinh. */
+try { const u = new URL(location.href); if (u.searchParams.has('opkey')) { u.searchParams.delete('opkey'); history.replaceState(null, '', u.pathname + u.search + u.hash); } } catch (e) {}
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.maxPolarAngle = Math.PI * 0.58;
@@ -4790,7 +4793,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.60 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.61 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
