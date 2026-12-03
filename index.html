@@ -147,11 +147,35 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enabled = new URLSearchParams(location.search).has('controls');
 /* v0.1.60 (A): mã phòng chống người lạ bắn lệnh. Mở phòng khi live bằng
    index.html?opkey=MẬT_KHẨU; chỉ lệnh Supabase mang đúng key mới được chạy.
-   Để trống (không mở ?opkey=) thì chạy như cũ — tương thích ngược. */
-const OP_KEY = new URLSearchParams(location.search).get('opkey') || '';
-/* v0.1.61: doc ma xong thi XOA ?opkey= khoi thanh dia chi — ma chi con trong bo nho
-   cua phien nay, luc phat song khong lo ma tren thanh dia chi hay anh chup man hinh. */
+   Để trống (không mở ?opkey=) thì chạy như cũ — tương thích ngược.
+   v0.1.61 (Cách 2): mở bằng app (PWA) không có thanh địa chỉ nên ?opkey= hay bị
+   rớt -> cho đọc mã đã lưu trong máy (localStorage), và bấm phím 'O' trong phòng
+   để nhập/đổi mã rồi lưu luôn. Thứ tự ưu tiên: URL ?opkey= > mã đã lưu. */
+let OP_KEY = '';
+try {
+  OP_KEY = new URLSearchParams(location.search).get('opkey')
+        || localStorage.getItem('phong-live-opkey') || '';
+} catch (e) { OP_KEY = new URLSearchParams(location.search).get('opkey') || ''; }
+/* v0.1.62 (gop ban va cua Cuu tren nen .61 cua Claude): doc ma xong thi XOA ?opkey=
+   khoi thanh dia chi — ma chi con trong bo nho cua phien, luc phat song khong lo
+   ma tren thanh dia chi hay anh chup man hinh. */
 try { const u = new URL(location.href); if (u.searchParams.has('opkey')) { u.searchParams.delete('opkey'); history.replaceState(null, '', u.pathname + u.search + u.hash); } } catch (e) {}
+window.addEventListener('keydown', function (ev) {
+  /* chỉ nhận phím O đơn, bỏ qua khi đang gõ trong ô nhập */
+  if (ev.key !== 'o' && ev.key !== 'O') return;
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const t = ev.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  const cur = OP_KEY || '';
+  const v = window.prompt('Mã phòng (để trống = không khóa):', cur);
+  if (v === null) return; /* bấm Hủy -> giữ nguyên */
+  OP_KEY = v.trim();
+  try {
+    if (OP_KEY) localStorage.setItem('phong-live-opkey', OP_KEY);
+    else localStorage.removeItem('phong-live-opkey');
+  } catch (e) {}
+  try { window.alert(OP_KEY ? ('Đã đặt mã phòng: ' + OP_KEY) : 'Đã bỏ khóa (không mã).'); } catch (e) {}
+});
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.maxPolarAngle = Math.PI * 0.58;
@@ -4793,7 +4817,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.61 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.62 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
