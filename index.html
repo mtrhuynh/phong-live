@@ -160,21 +160,62 @@ try {
    khoi thanh dia chi — ma chi con trong bo nho cua phien, luc phat song khong lo
    ma tren thanh dia chi hay anh chup man hinh. */
 try { const u = new URL(location.href); if (u.searchParams.has('opkey')) { u.searchParams.delete('opkey'); history.replaceState(null, '', u.pathname + u.search + u.hash); } } catch (e) {}
+/* v0.1.63 (Cuu): cua so app (PWA) chan hộp thoại prompt()/alert() cua trinh duyet
+   nen phim O ban .62 khong hien gi tren app — thay bang O NHAP VE TRONG TRANG
+   (div + input) va thong bao cung ve trong trang. */
+let opKeyBoxEl = null, opKeyInputEl = null, opKeyToastEl = null;
+function opKeyToast(msg) {
+  if (!opKeyToastEl) {
+    opKeyToastEl = document.createElement('div');
+    opKeyToastEl.style.cssText = 'position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:99999;background:rgba(20,12,4,.88);color:#ffe9b0;font:600 15px Arial,sans-serif;padding:9px 16px;border-radius:10px;border:1px solid #a97c2f;pointer-events:none;';
+    document.body.appendChild(opKeyToastEl);
+  }
+  opKeyToastEl.textContent = msg;
+  opKeyToastEl.style.display = 'block';
+  clearTimeout(opKeyToast._t);
+  opKeyToast._t = setTimeout(() => { opKeyToastEl.style.display = 'none'; }, 2600);
+}
+function opKeyShowBox() {
+  if (!opKeyBoxEl) {
+    opKeyBoxEl = document.createElement('div');
+    opKeyBoxEl.style.cssText = 'position:fixed;top:14px;left:14px;z-index:99999;background:rgba(20,12,4,.92);color:#ffe9b0;font:14px Arial,sans-serif;padding:12px 14px;border-radius:12px;border:1px solid #a97c2f;box-shadow:0 6px 24px rgba(0,0,0,.5);';
+    opKeyBoxEl.innerHTML = '<div style="font-weight:700;margin-bottom:8px">\uD83D\uDD12 M\u00e3 ph\u00f2ng</div>';
+    opKeyInputEl = document.createElement('input');
+    opKeyInputEl.type = 'text';
+    opKeyInputEl.placeholder = '\u0111\u1ec3 tr\u1ed1ng = kh\u00f4ng kh\u00f3a';
+    opKeyInputEl.style.cssText = 'display:block;width:230px;padding:8px 10px;border-radius:8px;border:1px solid #a97c2f;background:#fff8ea;color:#23160a;font:15px Arial,sans-serif;';
+    const hint = document.createElement('div');
+    hint.textContent = 'Enter = l\u01b0u \u00b7 Esc = h\u1ee7y';
+    hint.style.cssText = 'margin-top:7px;font-size:12px;opacity:.85';
+    opKeyBoxEl.appendChild(opKeyInputEl);
+    opKeyBoxEl.appendChild(hint);
+    document.body.appendChild(opKeyBoxEl);
+    opKeyInputEl.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') {
+        OP_KEY = opKeyInputEl.value.trim();
+        try {
+          if (OP_KEY) localStorage.setItem('phong-live-opkey', OP_KEY);
+          else localStorage.removeItem('phong-live-opkey');
+        } catch (e) {}
+        opKeyBoxEl.style.display = 'none';
+        opKeyToast(OP_KEY ? ('\u0110\u00e3 \u0111\u1eb7t m\u00e3 ph\u00f2ng: ' + OP_KEY) : '\u0110\u00e3 b\u1ecf kh\u00f3a (kh\u00f4ng m\u00e3).');
+      } else if (ev.key === 'Escape') {
+        opKeyBoxEl.style.display = 'none';
+      }
+      ev.stopPropagation();
+    });
+  }
+  opKeyInputEl.value = OP_KEY || '';
+  opKeyBoxEl.style.display = 'block';
+  setTimeout(() => { try { opKeyInputEl.focus(); opKeyInputEl.select(); } catch (e) {} }, 30);
+}
 window.addEventListener('keydown', function (ev) {
   /* chỉ nhận phím O đơn, bỏ qua khi đang gõ trong ô nhập */
   if (ev.key !== 'o' && ev.key !== 'O') return;
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   const t = ev.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-  const cur = OP_KEY || '';
-  const v = window.prompt('Mã phòng (để trống = không khóa):', cur);
-  if (v === null) return; /* bấm Hủy -> giữ nguyên */
-  OP_KEY = v.trim();
-  try {
-    if (OP_KEY) localStorage.setItem('phong-live-opkey', OP_KEY);
-    else localStorage.removeItem('phong-live-opkey');
-  } catch (e) {}
-  try { window.alert(OP_KEY ? ('Đã đặt mã phòng: ' + OP_KEY) : 'Đã bỏ khóa (không mã).'); } catch (e) {}
+  opKeyShowBox();
 });
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
@@ -4817,7 +4858,7 @@ function debugOverlayDraw() {
     const headSeat = queueSeat(QUEUE_HEAD_CODE);
     const headName = headSeat && headSeat.actor ? headSeat.actor.name : '—';
     plDebugPanel.textContent =
-      'v0.1.62 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
+      'v0.1.63 #79 debug  |  chain ' + QUEUE_CHAIN.length + ' seats (TRAI), pool 48 names\n' +
       'head ' + QUEUE_HEAD_CODE + ' = ' + headName + '  |  stage: ' + (nguoiDangLay || '—') + '\n' +
       'return FIFO (' + nameReturnQueue.length + '): ' + nameReturnQueue.join(', ') + '\n' +
       'advances ' + queueNameAdvanceCount + '  refills ' + queueRefillCount + '  maxSS ' + standingMaxSS + '  routeViol ' + routeViolationCount + '\n' +
